@@ -26,7 +26,11 @@ class Joystick(context: Context, private val send: (Long, Stick, Contact) -> Uni
     }
 
     private fun move(t: Long, x: Float, y: Float, contact: Contact) {
-        thumb = Stick.normalized((x - width / 2f) / radius, (y - height / 2f) / radius)
+        val dx = (x - width / 2f) / radius
+        val dy = (y - height / 2f) / radius
+        // Pixel-to-stick roundoff at the rim can cost a full simulation tick.
+        val distance = hypot(dx, dy)
+        thumb = if (distance >= .999999f) Stick(dx / distance, dy / distance) else Stick(dx, dy)
         send(t, thumb, contact)
         invalidate()
     }

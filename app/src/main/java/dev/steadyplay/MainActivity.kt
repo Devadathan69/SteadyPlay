@@ -25,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var caption: TextView
     private lateinit var slider: SeekBar
     private lateinit var plot: ComparisonPlot
+    private lateinit var bottom: FrameLayout
     private var latestCapture: List<MarkedSample>? = null
     private var replayStart = 0L
     private var tracing = false
@@ -59,6 +60,7 @@ class MainActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             textSize = 20f
             setTextColor(Palette.TEXT)
+            gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
             setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, 2)
         }
@@ -109,7 +111,7 @@ class MainActivity : Activity() {
         controls.addView(pad, rowParams(-1, 0, 1f))
         controls.addView(caption, rowParams(-1, 24))
         plot = ComparisonPlot(this)
-        val bottom = FrameLayout(this)
+        bottom = FrameLayout(this)
         bottom.addView(slider, FrameLayout.LayoutParams(-1, -1))
         bottom.addView(plot, FrameLayout.LayoutParams(-1, -1))
         controls.addView(bottom, rowParams(-1, 48))
@@ -154,17 +156,25 @@ class MainActivity : Activity() {
     private fun refreshControls() {
         val cal = board.calibration != null
         val comparing = board.replay != null
+        val overview = comparing && board.ended
         val locked = cal || comparing || board.drive.started
         assist.isEnabled = !locked
         assist.alpha = if (locked) .72f else 1f
         assist.text = when {
             cal -> "Touch capture"
+            overview -> "Course times"
             comparing -> "Replay"
             filtered -> "One Euro · $level%"
             else -> "Assist off"
         }
         assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap to switch steering mode."
+        board.keepScreenOn = locked && !board.ended && (!cal || pad.held)
         pad.isEnabled = !comparing && !board.ended
+        val showPad = if (overview) View.GONE else View.VISIBLE
+        if (pad.visibility != showPad) {
+            pad.visibility = showPad
+            bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
+        }
         guide.text = if (cal) "Cancel" else if (latestCapture == null) "Calibrate" else "Recalibrate"
         guide.isEnabled = !comparing
         guide.alpha = if (comparing) .45f else 1f
@@ -182,6 +192,7 @@ class MainActivity : Activity() {
         board.usingFilter = filtered && level > 0
         caption.text = when {
             cal -> "Follow the gold ring"
+            overview -> "Full run  ·  100% reference"
             comparing -> "Horizontal input  ·  2 s"
             board.drive.started -> "Reset to change assist"
             filtered -> "Strength   $level%"
@@ -277,6 +288,7 @@ class MainActivity : Activity() {
                 }
                 pad.target = Calibration.cueAt(ms).target(ms % Calibration.PHASE_MS)
                 pad.invalidate()
+                board.keepScreenOn = pad.held
                 if (pad.held) schedule()
             }
             comparison != null -> {
@@ -286,7 +298,10 @@ class MainActivity : Activity() {
                 pad.demo = comparison.lanes.first().stick
                 pad.invalidate()
                 board.ended = comparison.ended
-                if (!board.ended) schedule()
+                if (!board.ended) schedule() else {
+                    plot.showResult(comparison.lanes[0].display, comparison.lanes[1].display)
+                    refreshControls()
+                }
             }
             run.started && !board.ended -> {
                 val at = run.elapsed(now)
@@ -312,6 +327,7 @@ class MainActivity : Activity() {
 
     override fun onPause() {
         active = false
+        board.keepScreenOn = false
         board.removeCallbacks(frame)
         tracing = false
         pad.cancel()

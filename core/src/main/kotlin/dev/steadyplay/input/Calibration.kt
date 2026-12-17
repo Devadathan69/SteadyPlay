@@ -42,20 +42,57 @@ class Calibration {
     fun progress(now: Long): Long =
         (completed + (downAt?.let { (now - it).coerceAtLeast(0L) } ?: 0L)).coerceAtMost(TOTAL_MS)
 
-    /** Reject obviously incomplete gestures. The trainer will check feature quality separately. */
+    /**
+     * A quiet finger can be represented by one event for an entire hold.
+     * Integrate the time spent near each target, omitting re-grip and cue transitions.
+     * For sweeps count alternating excursions beyond a centre band, so jitter near
+     * the middle cannot stand in for the fast prompt.
+     */
     fun hasCoverage(): Boolean {
         if (lastMs < TOTAL_MS || recorded.size < 30) return false
-        return Cue.entries.all { cue ->
-            val points = recorded.filter { it.cue == cue && !it.sample.released }
-            when (cue) {
-                Cue.CENTER -> points.any { kotlin.math.hypot(it.sample.stick.x, it.sample.stick.y) < .35f }
-                Cue.UP -> points.any { it.sample.stick.y < -.25f }
-                Cue.LEFT -> points.any { it.sample.stick.x < -.25f }
-                Cue.RIGHT -> points.any { it.sample.stick.x > .25f }
-                Cue.SLOW, Cue.FAST -> points.count { !it.settling } >= 8 &&
-                    points.any { it.sample.stick.x > .25f } && points.any { it.sample.stick.x < -.25f }
+        val holds = LongArray(Cue.entries.size)
+        val points = IntArray(Cue.entries.size)
+        val side = IntArray(Cue.entries.size)
+        val crossings = IntArray(Cue.entries.size)
+        var settledAt = 0L
+        for (index in 0 until recorded.lastIndex) {
+            val mark = recorded[index]
+            val sample = mark.sample
+            if (sample.released) continue
+            if (sample.contact == Contact.DOWN) settledAt = sample.ms + 350
+            val stick = sample.stick
+            val cue = mark.cue
+            val slot = cue.ordinal
+            if (cue == Cue.SLOW || cue == Cue.FAST) {
+                if (mark.settling) continue
+                points[slot]++
+                val sign = when {
+                    stick.x > .25f -> 1
+                    stick.x < -.25f -> -1
+                    else -> continue
+                }
+                if (side[slot] != 0 && sign != side[slot]) crossings[slot]++
+                side[slot] = sign
+                continue
+            }
+
+            val end = recorded[index + 1].sample.ms
+            var start = maxOf(sample.ms, settledAt)
+            while (start < end && start < Cue.SLOW.ordinal * PHASE_MS) {
+                val phase = cueAt(start)
+                val base = phase.ordinal * PHASE_MS
+                val stop = minOf(end, base + PHASE_MS)
+                val target = phase.target(0)
+                val tolerance = if (phase == Cue.CENTER) .35f else .43f
+                if (kotlin.math.hypot(stick.x - target.x, stick.y - target.y) < tolerance) {
+                    holds[phase.ordinal] += (stop - maxOf(start, base + 500L)).coerceAtLeast(0L)
+                }
+                start = stop
             }
         }
+        return (0 until Cue.SLOW.ordinal).all { holds[it] >= 1500L } &&
+            points[Cue.SLOW.ordinal] >= 8 && crossings[Cue.SLOW.ordinal] >= 2 &&
+            points[Cue.FAST.ordinal] >= 8 && crossings[Cue.FAST.ordinal] >= 3
     }
 
     fun record(uptime: Long, stick: Stick, contact: Contact, motion: Motion? = null) {

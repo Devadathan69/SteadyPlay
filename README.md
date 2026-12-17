@@ -8,7 +8,7 @@ A native Android experiment in stabilizing a virtual joystick while preserving d
 
 - Drag a single joystick through two entry gates, turn right, cross three more and reach the dock. Lift to stop. A live run has a 30-second limit.
 - Tap **Assist off** before starting to enable a provisional One Euro filter. Set its strength before the run. **Reset** unlocks the controls.
-- Tap **Demo** from the ready state for a simulated trace. After a live run, tap **Replay** for your own in-memory trace. Raw is amber and the full-strength One Euro reference is lime. The moving plot shows two seconds of horizontal input. Gate symbols in this overlay refer to the raw lane. Each row has its own pass and miss counts.
+- Tap **Demo** from the ready state for a simulated trace. After a live run, tap **Replay** for your own in-memory trace. Raw is amber and the full-strength One Euro reference is lime. The moving plot shows two seconds of horizontal input. At the end it switches to the full horizontal (X) and vertical (Y) history. The times above the plots are dock arrival times. DNF means the rover did not reach the dock during the trace. Gate symbols in this overlay refer to the raw lane. Each row has its own pass and miss counts.
 - Tap **Calibrate** to capture six five-second cues. Follow the gold target. Lift to pause. Insufficient coverage prompts a retry. The last successful capture is in memory only.
 
 There is no trained player model yet. Calibration has no effect on the current filter. Sensor capture, the personalized modes, formal benchmarking and player testing are upcoming. The tutorial illustrates replay and is excluded from evaluation. No evidence of benefit or specific device performance is claimed.
@@ -39,7 +39,7 @@ The debug APK is for testing. Use the same development signing key when installi
 
 | Owner | Start here | Next deliverable |
 |---|---|---|
-| Devadathan M R | `app/src/main/java/dev/steadyplay/` and `core/src/main/kotlin/dev/steadyplay/course/` | Test the UI on hardware, integrate the trainer and motion source, then show the four-way report. |
+| Devadathan M R | `app/src/main/java/dev/steadyplay/` and `core/src/main/kotlin/dev/steadyplay/course/` | Integrate the trainer and motion source, show the four-way report and retest on both target phones. |
 | Mathew Joseph | `core/src/main/kotlin/dev/steadyplay/input/` and a new sibling `filter/` package | Turn labelled calibration data into a versioned profile. Provide independent touch and motion filter instances and a quality result. |
 | Mathew P Hans | New `capture/` and `performance/` packages in the app plus `benchmark/` in core | Resolve sensor data at touch uptime, then supply paired fixtures, per-mode reports and real frame measurements. |
 
@@ -52,6 +52,21 @@ The reference uses a shared two-axis speed, minimum cutoff 1.4 Hz, beta 2 and de
 The dependency-free JVM checks exercise gate crossings, boundary conditions, a known 7,020 ms finish, frame-cadence invariance, batched delivery, cancellation, saturation, stable replay duration, quiet holds, zero assist and calibration coverage. A passed JVM run does not validate Android touch handling, rendering, sensors or refresh behavior.
 
 For the first device smoke test, launch in airplane mode and use **Demo**. Both tutorial lanes should reach the dock and pass five gates. Then try a real drag, add a second finger, lift the first and check for residual movement. Replay twice and compare scores. Check lift-to-pause during calibration. Background the app and return. The previous drive is cleared. Rotation recreates the activity and clears session state, so choose orientation before calibration.
+
+### On-device checks
+
+The framework instrumentation runner uses synthetic touch events inside SteadyPlay. It checks the Android controls, pointer ownership, rendering, gate counts and calibration on a real device. It also replays the same drive at each reference setting. It does not measure a person's tremor or physical touch latency.
+
+With one unlocked Android test device connected, run these in PowerShell. The runner starts a new SteadyPlay session and rotates its activity. Keep the app in the foreground until it prints `STEADYPLAY_PASS` or a failure with the test stage.
+
+```powershell
+.\gradlew.bat :core:check :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+adb install -r .\app\build\outputs\apk\debug\app-debug.apk
+adb install -r -t .\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk
+adb shell am instrument -w dev.steadyplay.test/dev.steadyplay.qa.SmokeRunner
+```
+
+Test-only app screenshots go to `cache/steadyplay-qa` under the debug app. A test run has no network dependency. After testing, the temporary test package can be removed with `adb uninstall dev.steadyplay.test`. The regular SteadyPlay app remains installed.
 
 ## Attribution
 

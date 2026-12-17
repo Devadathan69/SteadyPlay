@@ -6,6 +6,7 @@ import kotlin.math.hypot
 
 fun main() {
     CourseChecks.runAll()
+    StressChecks.runAll()
     println("PASS  7 course physics checks")
     val stick = Stick.normalized(3f, 4f)
     check(stick == Stick(.6f, .8f))

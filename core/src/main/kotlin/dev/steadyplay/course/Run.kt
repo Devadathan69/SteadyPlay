@@ -106,7 +106,7 @@ class Drive(val lane: Lane) {
     fun elapsed(now: Long) = start?.let { (now - it).coerceIn(last?.ms ?: 0L, RUN_LIMIT_MS) } ?: 0L
 
     fun record(uptime: Long, stick: Stick, contact: Contact, motion: Motion? = null) {
-        if (closed) return
+        if (closed || (contact == Contact.MOVE && last?.released == true)) return
         if (!started) {
             if (contact != Contact.DOWN) return
             start = uptime
