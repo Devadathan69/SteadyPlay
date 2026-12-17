@@ -1,0 +1,15 @@
+.gradle/
+.idea/
+.kotlin/
+**/build/
+local.properties
+*.iml
+*.jks
+*.keystore
+captures/
+*.hprof
+*.apk
+*.aab
+*.log
+# Never check in player recordings or calibration data.
+private-traces/
