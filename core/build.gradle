@@ -1,0 +1,23 @@
+apply plugin: 'org.jetbrains.kotlin.jvm'
+
+kotlin {
+    jvmToolchain(17)
+}
+
+sourceSets {
+    verification {
+        kotlin.srcDir rootProject.file('checks')
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations.verificationImplementation.extendsFrom configurations.implementation
+
+tasks.register('verifyCore', JavaExec) {
+    group = 'verification'
+    description = 'Check steering, course physics, calibration and replay determinism.'
+    dependsOn verificationClasses
+    classpath = sourceSets.verification.runtimeClasspath
+    mainClass = 'dev.steadyplay.VerifyKt'
+}
+check.dependsOn verifyCore

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Theme.SteadyPlay" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#091418</item>
+        <item name="android:colorAccent">#C2F571</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:navigationBarColor">#091418</item>
+        <item name="android:statusBarColor">#091418</item>
+    </style>
+</resources>
