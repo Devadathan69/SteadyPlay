@@ -21,3 +21,22 @@ tasks.register('verifyCore', JavaExec) {
     mainClass = 'dev.steadyplay.VerifyKt'
 }
 check.dependsOn verifyCore
+
+tasks.register('verifyFilters', JavaExec) {
+    group = 'verification'
+    dependsOn verificationClasses
+    classpath = sourceSets.verification.runtimeClasspath
+    mainClass = 'dev.steadyplay.FilterChecks'
+}
+check.dependsOn verifyFilters
+
+tasks.register('benchmarkTouch', JavaExec) {
+    group = 'verification'
+    description = 'Paired replay of data-derived simulations; defaults to development only.'
+    dependsOn verificationClasses
+    classpath = sourceSets.verification.runtimeClasspath
+    mainClass = 'dev.steadyplay.benchmark.TouchBenchmark'
+    maxHeapSize = '256m'
+    args project.findProperty('dataDir') ?: "${System.getProperty('user.home')}/Downloads/dump/steadyplay-data",
+        project.findProperty('split') ?: 'dev'
+}

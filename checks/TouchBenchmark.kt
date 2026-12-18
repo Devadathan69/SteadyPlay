@@ -1,0 +1,160 @@
+package dev.steadyplay.benchmark
+
+import dev.steadyplay.course.*
+import dev.steadyplay.filter.*
+import dev.steadyplay.input.*
+import java.io.File
+import java.util.Locale
+import kotlin.math.*
+
+/** Recorded drawing residuals on a scripted course. Labels stay out of Sample. */
+object TouchBenchmark {
+    private const val TURN = 3125
+    private val holds = listOf(500 until 3000, 3500 until 4400, 6900 until 8800)
+
+    private fun read(file: File, end: Long): List<Sample> {
+        val rows = file.readLines()
+        require(rows.first() == "ms,x,y") { file.name }
+        return rows.drop(1).mapIndexed { i, line ->
+            val (ms, x, y) = line.split(',')
+            val contact = when (i) {
+                0 -> Contact.DOWN
+                rows.size - 2 -> Contact.UP
+                else -> Contact.MOVE
+            }
+            Sample(ms.toLong(), Stick(x.toFloat(), y.toFloat()), contact)
+        }.also { samples ->
+            require(samples.first().ms == 0L && samples.last().ms == end && samples.last().stick == Stick.ZERO)
+            require(samples.zipWithNext().all { (a,b) -> a.ms <= b.ms })
+        }
+    }
+
+    private data class Episode(val id: Int, val trace: Trace, val calibration: List<MarkedSample>, val fit: FitResult)
+
+    private fun episode(dir: File, id: Int): Episode {
+        val suffix = id.toString().padStart(3, '0') + ".csv"
+        val cal = Calibration()
+        for (s in read(dir.resolve("cal-$suffix"), 30000)) cal.record(s.ms, s.stick, s.contact)
+        val trace = Trace(read(dir.resolve("drive-$suffix"), 9500), 9500, simulated = true)
+        require(trace.samples.any { it.ms == TURN.toLong() })
+        val result = if (cal.hasCoverage()) fit(cal.samples) else FitResult.Retry("capture coverage")
+        return Episode(id, trace, cal.samples, result)
+    }
+
+    private data class Score(val rms: Double, val bias: Double, val slowError: Double, val crossing: Int?,
+        val passed: Int, val missed: Int, val dock: Long?)
+
+    private fun evaluate(trace: Trace, filter: SteeringFilter): Score {
+        val lane = Lane(filter)
+        val replay = Replay(trace, listOf(lane))
+        var crossing: Int? = null
+        var since = -1
+        var slow = 0.0
+        var wobble = 0.0
+        var bias = 0.0
+        var count = 0
+        val positions = Array(holds.size) { DoubleArray(4) }
+        // 1 ms query clock for the turn, otherwise 5 ms; previews never consume future samples.
+        var ms = 0
+        while (ms < trace.durationMs) {
+            replay.seekForward(ms.toLong())
+            val x = lane.stick.x.toDouble()
+            val y = lane.stick.y.toDouble()
+            if (ms in 2800..4100 && crossing == null) {
+                // Projection from (0,-.8) to (.8,0) reaches halfway at x+y=0.
+                if (x + y < 0) since = -1 else if (since < 0) since = ms
+                if (since >= 0 && ms - since >= 20) crossing = since
+            }
+            if (ms % 5 == 0) {
+                for ((index, range) in holds.withIndex()) if (ms in range) {
+                    val p = positions[index]
+                    p[0] += x; p[1] += y; p[2] += x*x + y*y; p[3]++
+                    count++
+                }
+                if (ms in 4500 until 6500) {
+                    val dy = y - .12 * sin(2 * PI * (ms - 4500) / 2000)
+                    slow += (x - .8).pow(2) + dy * dy
+                }
+            }
+            ms += if (ms in 2800 until 4100) 1 else 5
+        }
+        replay.seekForward(trace.durationMs)
+        for ((i, p) in positions.withIndex()) {
+            val n = p[3]
+            val mx = p[0] / n
+            val my = p[1] / n
+            wobble += max(0.0, p[2] - n * (mx*mx + my*my))
+            bias += n * if (i == 0) hypot(mx, my + .8) else hypot(mx - .8, my)
+        }
+        val course = lane.display
+        return Score(sqrt(wobble / count), bias / count, sqrt(slow / 400), crossing,
+            course.passed, course.missed, course.elapsedMs.takeIf { course.finished })
+    }
+
+    private fun List<Double>.median(): Double = sorted().let { (it[(size - 1) / 2] + it[size / 2]) / 2 }
+    private fun List<Int>.p95(): Int = sorted()[ceil(size * .95).toInt() - 1]
+    private data class Reference(val min: Float, val beta: Float, val derivative: Float) {
+        fun create() = OneEuro(min, beta, derivative)
+        override fun toString() = "$min/$beta/$derivative"
+    }
+
+    private fun tune(episodes: List<Episode>, raw: Map<Int, Score>): Reference {
+        // Select on development only. Penalize missed/pending gates, DNF, bias and slow error.
+        val choices = listOf(.8f, 1.4f, 2.5f).flatMap { hz ->
+            listOf(1f, 2f, 4f, 8f).flatMap { beta -> listOf(1f, 2f).map { Reference(hz, beta, it) } }
+        }
+        return choices.minBy { ref ->
+            val scores = episodes.map { evaluate(it.trace, ref.create()) }
+            val delays = episodes.zip(scores).map { (e,s) -> (s.crossing ?: 9999) - (raw.getValue(e.id).crossing ?: 0) }
+            scores.map { it.rms + it.slowError + it.bias + (5-it.passed) + (if (it.dock == null) 1 else 0) }.median() +
+                .0004 * max(0, delays.p95()) + scores.sumOf { 5 - it.passed + (if (it.dock == null) 1 else 0) }
+        }
+    }
+
+    @JvmStatic fun main(args: Array<String>) {
+        Locale.setDefault(Locale.ROOT)
+        val root = File(args[0])
+        val dir = root.resolve("replays")
+        val split = args[1]
+        val ids = when (split) {
+            "dev" -> 1..58 step 2
+            "test" -> 2..58 step 2
+            else -> error("Use dev or test")
+        }
+        val control = episode(dir, 0)
+        val clean = evaluate(control.trace, Raw())
+        check(clean.crossing == TURN && clean.rms < 1e-6 && clean.slowError < .002 && clean.passed == 5 && clean.dock != null) { clean }
+        val episodes = ids.map { episode(dir, it) }
+        val raw = episodes.associate { it.id to evaluate(it.trace, Raw()) }
+        val ref = if (split == "dev") tune(episodes, raw) else error("Freeze development settings before testing")
+        println("$split: ${episodes.size} participant pairs; reference=$ref; clean control=$clean")
+        val results = linkedMapOf<String, MutableMap<Int, Score>>()
+        val output = root.resolve("scores-$split.csv")
+        output.printWriter().use { out ->
+            out.println("id,mode,fit,rms,bias,slowRmse,delayMs,passed,missed,pending,dockMs")
+            for (e in episodes) {
+                val profile = (e.fit as? FitResult.Success)?.profile
+                if (profile == null) println("Retry ${e.id}: ${e.fit}; fallback to reference")
+                fun add(name: String, s: Score) {
+                    results.getOrPut(name) { mutableMapOf() }[e.id] = s
+                    val anchor = raw.getValue(e.id).crossing
+                    val delay = if (anchor != null && s.crossing != null) s.crossing - anchor else null
+                    out.println(listOf(e.id,name,profile != null,s.rms,s.bias,s.slowError,delay ?: "",s.passed,
+                        s.missed,5 - s.passed - s.missed,s.dock ?: "").joinToString(","))
+                }
+                add("Raw", raw.getValue(e.id))
+                add("OneEuro", evaluate(e.trace, ref.create()))
+                add("V1", evaluate(e.trace, profile?.let { newFilter(it) } ?: ref.create()))
+            }
+        }
+        for ((name, byId) in results) {
+            val scores = byId.values
+            val delay = byId.mapNotNull { (id,s) -> raw.getValue(id).crossing?.let { start -> s.crossing?.minus(start) } }
+            val timing = if (delay.isEmpty()) "NA" else "${delay.map { it.toDouble() }.median()}/${delay.p95()}"
+            println("%s hold=%.6f bias=%.6f slow=%.6f delay=%s missing=%d pass=%d miss=%d pending=%d finish=%d".format(
+                name, scores.map { it.rms }.median(), scores.map { it.bias }.median(), scores.map { it.slowError }.median(),
+                timing, scores.size-delay.size, scores.sumOf { it.passed }, scores.sumOf { it.missed },
+                scores.sumOf { 5-it.missed-it.passed }, scores.count { it.dock != null }))
+        }
+    }
+}
