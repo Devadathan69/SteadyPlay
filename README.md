@@ -4,6 +4,12 @@ A native Android experiment in stabilizing a virtual joystick while preserving d
 
 [Team implementation plan](docs/SteadyPlay-Implementation-Plan.md) · [Pure Kotlin input contract](core/src/main/kotlin/dev/steadyplay/input/Input.kt) · [Checks](checks/Verify.kt)
 
+## Install the Android prototype
+
+Download the signed APK for Android 8.0 or newer from https://github.com/Devadathan69/SteadyPlay/releases/latest. If Android reports a signature conflict with a debug build, uninstall that build first. Uninstalling clears its local data.
+
+Choose your orientation, tap **Calibrate** and follow all six prompts. A successful fit selects **Personalized** automatically. Drive with nonzero strength, then tap **Replay** to compare your recorded input with Raw and One Euro. Calibration is local to this session; **Demo** alone does not train a model.
+
 ## Personalized steering and device measurements
 
 - Drag a single joystick through two entry gates, turn right, cross three more and reach the dock. Lift to stop. A live run has a 30-second limit.
