@@ -51,13 +51,14 @@ class PersonalizedFilter internal constructor(
         if (input.ms < last.ms) return output
         val features = window.push(input)
         val dt = input.ms - last.ms
+        val delta = hypot(input.stick.x - last.stick.x, input.stick.y - last.stick.y)
         if (dt == 0L) {
             // Preserve the latest target, but don't integrate a second time.
+            if (delta >= stepThreshold) cutoff = TURN_HZ
             previous = input
             return output
         }
         output = heldAt(input.ms, output)
-        val delta = hypot(input.stick.x - last.stick.x, input.stick.y - last.stick.y)
         val probability = when {
             delta >= stepThreshold -> 1.0
             features == null -> 0.0

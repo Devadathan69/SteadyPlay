@@ -55,6 +55,7 @@ object FilterChecks {
         check(filter.heldAt(1000, Stick.ZERO) == Stick.ZERO)
         check(filter.apply(Sample(70, right, Contact.DOWN)) == right)
         check(filter.apply(Sample(70, left, Contact.MOVE)) == right)
+        check(filter.heldAt(100, right).x < -.5f) { "A coalesced reversal stalled on a quiet contact" }
         check(filter.heldAt(840, right) == left)
         check(filter.apply(Sample(90, left, Contact.CANCEL)) == Stick.ZERO)
 
