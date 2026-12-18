@@ -54,6 +54,8 @@ object FilterChecks {
     fun runAll() {
         knownResponse()
         val input = capture(.014)
+        check(abs(checkNotNull(holdPeak(input)).hz - 8.0) <= .25)
+        check(holdPeak(capture(0.0)) == null)
         val profile = fitted(input)
         val repeated = fitted(input)
         check(profile.weights == repeated.weights && profile.intercept == repeated.intercept)

@@ -151,7 +151,9 @@ object TouchBenchmark {
         }
         val control = episode(dir, 0)
         val clean = evaluate(control.trace, Raw())
-        check(clean.crossing == TURN && clean.rms < 1e-6 && clean.slowError < .002 && clean.passed == 5 && clean.dock != null) { clean }
+        // The 60 Hz sample-and-hold command lags the analytic sine by up to 17 ms.
+        check(clean.crossing == TURN && clean.rms < 1e-6 && clean.slowError < .12 * PI * .017 &&
+            clean.passed == 5 && clean.dock == 8775L) { clean }
         val episodes = ids.map { episode(dir, it) }
         val raw = episodes.associate { it.id to evaluate(it.trace, Raw()) }
         val ref = if (split == "dev") tune(episodes, raw) else error("Freeze development settings before testing")
