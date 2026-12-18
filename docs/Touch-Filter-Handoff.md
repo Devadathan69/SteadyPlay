@@ -1,0 +1,27 @@
+# Touch filter integration (profile v1)
+
+This branch supplies a touch-only model. Its synthetic checks are regressions, not an evaluation of player benefit. One Euro remains provisional. No held-out seeds have been used here.
+
+## Dathan: calibration and play
+
+1. After `pad.cancel()` and `cal.hasCoverage()`, snapshot `cal.samples.toList()` on the UI thread. Pass the snapshot to `dev.steadyplay.filter.fit` on a worker. Drop the result if the activity or calibration attempt changed in the meantime.
+2. `FitResult.Retry.reason` is for the player. Keep the previous profile; if none exists, offer Raw and One Euro. A valid 30-second capture can have too few **measured** hold windows for a model. Do not insert fake Android MOVE events.
+3. On `FitResult.Success`, use `result.profile` and its `quality` (usable hold and movement window counts, jitter and comfortable deflection in stick radii). Keep the profile in memory unless the player opts into saving on a personal device. Discard the raw calibration snapshot after fitting.
+4. Use `Lane(Blend(newFilter(profile), level / 100f))` for a new live run. Freeze the strength and profile for that run. For comparison, construct independent `Lane(Raw())`, `Lane(OneEuro())`, and `Lane(newFilter(profile))` instances. Use full strength on replay. Keep a reference to the **run's** profile so later recalibration cannot silently alter a replay.
+5. `newFilter(profile, useMotion = true)` returns the touch path with `motionFallback == true`. Label it touch only and suppress the duplicate lane. Version 1 never uses sensor data.
+
+## Hans: comparisons
+
+Give every filter the same fixed-duration episode with external intent labels. A trace cut at the live player's dock time can truncate another lane. Compare the 50% sustained turn crossing against raw, not the time difference at the dock. Include slow corrections and a sharp turn after an event gap. Freeze the reference and touch settings on development data before scoring evaluation traces.
+
+The initial response uses a 1.6–48 Hz cutoff with a smooth transition from probability 0.25 to 0.85. A single step exceeding the larger of six times the jitter and 18% of comfortable deflection (bounded to 0.10–0.50 radii) uses the fast cutoff immediately. A sparse contact resumes settling after 16 ms and reaches the last measured position by 770 ms. These values still require tuning.
+
+## Checks
+
+`WindowChecks.runAll()`, `FilterChecks.runAll()` and `ProfileChecks.runAll()` are ready to add to the shared `Verify.kt` entry point. Until then, run the standalone entry point with a Kotlin 2.2+ CLI and JDK 17 from the repository root:
+
+```sh
+kotlinc core/src/main/kotlin checks -jvm-target 17 -include-runtime -d /tmp/steadyplay-checks.jar
+java -cp /tmp/steadyplay-checks.jar dev.steadyplay.FilterChecks
+java -cp /tmp/steadyplay-checks.jar dev.steadyplay.VerifyKt
+```
