@@ -14,7 +14,15 @@ object Palette {
     const val MUTED = 0xFFA2BBC0.toInt()
     const val LIME = 0xFFC2F571.toInt()
     const val GOLD = 0xFFFFBD75.toInt()
+    const val CYAN = 0xFF78DEFF.toInt()
     const val CORAL = 0xFFFF7D77.toInt()
+}
+
+/** Replay lanes, course scores and plots all use this order. */
+enum class SteeringMode(val label: String, val color: Int) {
+    RAW("Raw", Palette.GOLD),
+    ONE_EURO("One Euro", Palette.LIME),
+    PERSONALIZED("Personalized", Palette.CYAN)
 }
 
 /** Draw all board elements in the simulator's coordinate system. */
@@ -28,7 +36,7 @@ class Board(context: Context) : View(context) {
         lineTo(Course.GOAL_X, Course.TURN_Y)
     }
     private val dash = DashPathEffect(floatArrayOf(11f, 20f), 0f)
-    private val tracks = arrayOf(Path(), Path())
+    private val tracks = Array(SteeringMode.entries.size) { Path() }
     private val bounds = RectF()
     private val clip = Path()
     var drive = Drive(Lane(Raw()))
@@ -37,7 +45,9 @@ class Board(context: Context) : View(context) {
     var elapsed = 0L
     var ended = false
     var held = false
-    var usingFilter = false
+    var mode = SteeringMode.RAW
+    val usingFilter get() = mode != SteeringMode.RAW
+    var onFrameDrawn: (() -> Unit)? = null
     private var previousTenth = -1L
     private var time = ""
     private val digits = List(6) { it.toString() }
@@ -71,6 +81,7 @@ class Board(context: Context) : View(context) {
     override fun onDraw(c: Canvas) {
         val s = min(width / Course.WIDTH, height / Course.HEIGHT)
         if (s <= 0) return
+        onFrameDrawn?.invoke()
         c.save()
         c.translate((width - Course.WIDTH * s) / 2, (height - Course.HEIGHT * s) / 2)
         c.scale(s, s)
@@ -96,10 +107,14 @@ class Board(context: Context) : View(context) {
         val cue = Calibration.cueAt(elapsed)
         label(c, cueLabels[cue.ordinal], 75f, 97f, 28f, Palette.GOLD, true)
         label(c, time, 755f, 97f, 30f, Palette.TEXT, true)
-        label(c, cue.prompt, 72f, 224f, 69f)
-        label(c, if (held) "Follow the gold ring with your thumb." else "Touch the stick to continue.",
-            75f, 302f, 36f, Palette.MUTED)
-        label(c, "Lift to pause. Use your usual grip.", 75f, 361f, 33f, Palette.MUTED)
+        if (elapsed == Calibration.TOTAL_MS) {
+            label(c, "Fitting touch model…", 72f, 224f, 69f)
+        } else {
+            label(c, cue.prompt, 72f, 224f, 69f)
+            label(c, if (held) "Follow the gold ring with your thumb." else "Touch the stick to continue.",
+                75f, 302f, 36f, Palette.MUTED)
+            label(c, "Lift to pause. Use your usual grip.", 75f, 361f, 33f, Palette.MUTED)
+        }
         for (i in 0..5) {
             val x = 75f + i * 144f
             val portion = ((elapsed - i * 5000) / 5000f).coerceIn(0f, 1f)
@@ -108,7 +123,7 @@ class Board(context: Context) : View(context) {
             fill(Palette.LIME)
             c.drawRoundRect(x, 445f, x + 131 * portion, 462f, 8f, 8f, ink)
         }
-        label(c, "30 s   /   Touch capture only   /   In memory", 75f, 537f, 28f, Palette.MUTED)
+        label(c, "30 s   /   Touch + motion if available   /   In memory", 75f, 537f, 28f, Palette.MUTED)
     }
 
     private fun drawCourse(c: Canvas) {
@@ -159,12 +174,19 @@ class Board(context: Context) : View(context) {
         c.drawLine(166f, 122f, 205f, 122f, ink)
         c.drawLine(193f, 110f, 205f, 122f, ink)
         c.drawLine(193f, 134f, 205f, 122f, ink)
-        drawRover(c, lead, 0, if (compare == null) Palette.LIME else Palette.GOLD)
-        if (compare != null) drawRover(c, compare.lanes[1], 1, Palette.LIME)
+        if (compare == null) drawRover(c, lead, 0, Palette.LIME)
+        else for (i in compare.lanes.indices) {
+            drawRover(c, compare.lanes[i], i, SteeringMode.entries[i].color)
+        }
         trackStarted = true
         ink.strokeCap = Paint.Cap.BUTT
         if (compare == null) {
-            label(c, if (usingFilter) "01  /  ONE EURO" else "01  /  RAW", 335f, 305f, 27f, Palette.LIME, true)
+            val modeLabel = when (mode) {
+                SteeringMode.RAW -> "01  /  RAW"
+                SteeringMode.ONE_EURO -> "01  /  ONE EURO"
+                SteeringMode.PERSONALIZED -> "PERSONALIZED  /  TOUCH ONLY"
+            }
+            label(c, modeLabel, 335f, 305f, 25f, Palette.LIME, true)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
             val result = lead.display
             val title = when {
@@ -188,11 +210,19 @@ class Board(context: Context) : View(context) {
         } else {
             label(c, if (compare.trace.simulated) "SIMULATED INPUT" else "YOUR INPUT", 335f, 305f, 27f, Palette.TEXT, true)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
-            label(c, "Raw", 335f, 381f, 38f, Palette.GOLD)
-            score(c, lead.display, 381f, Palette.GOLD, 497f)
-            label(c, "One Euro", 335f, 459f, 34f, Palette.LIME)
-            score(c, compare.lanes[1].display, 459f, Palette.LIME, 497f)
-            label(c, if (ended) "Replay complete" else "Same input   /   Two paths", 335f, 540f, 30f, Palette.MUTED)
+            val three = compare.lanes.size == 3
+            for (i in compare.lanes.indices) {
+                val laneMode = SteeringMode.entries[i]
+                val y = if (three) 362f + 58f * i else 381f + 78f * i
+                label(c, laneMode.label, 335f, y, if (three) 30f else 34f, laneMode.color)
+                score(c, compare.lanes[i].display, y, laneMode.color, if (three) 549f else 497f)
+            }
+            val note = when {
+                three -> "Same input   /   Touch only   /   100%"
+                ended -> "Replay complete"
+                else -> "Same input   /   Two paths"
+            }
+            label(c, note, 335f, 540f, 30f, Palette.MUTED)
         }
     }
 
@@ -206,7 +236,7 @@ class Board(context: Context) : View(context) {
         val path = tracks[index]
         if (!trackStarted) path.moveTo(Course.START_X, Course.START_Y)
         path.lineTo(course.x, course.y)
-        line(color, if (index == 0) 6f else 3f)
+        line(color, when (index) { 0 -> 7f; 1 -> 4f; else -> 2f })
         c.drawPath(path, ink)
         c.save()
         c.translate(course.x, course.y)
