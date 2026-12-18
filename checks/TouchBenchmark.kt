@@ -126,6 +126,31 @@ object TouchBenchmark {
         override fun toString() = "$min/$beta/$derivative"
     }
 
+    private fun stress(root: File, episodes: List<Episode>) {
+        val streams = root.resolve("imu").listFiles { f -> f.extension == "csv" }?.sorted() ?: error("Run phone.py first")
+        require(streams.size == 96)
+        var fresh = 0L
+        var total = 0L
+        var accepted = 0
+        var changed = 0
+        for ((i, file) in streams.withIndex()) {
+            val source = MotionStress(file)
+            val episode = episodes[i % episodes.size]
+            val paired = source.pair(episode.calibration.map { it.sample }, 1000)
+            val marked = episode.calibration.mapIndexed { j, mark -> mark.copy(sample = paired[j]) }
+            fresh += paired.count { it.motion != null }
+            total += paired.size - 1
+            val motion = fitMotion(marked) ?: continue
+            accepted++
+            val profile = (episode.fit as? FitResult.Success)?.profile ?: continue
+            val drive = source.pair(episode.trace.samples, 32000)
+            val touch = newFilter(profile)
+            val fusion = withMotion(newFilter(profile), motion)
+            for (event in drive) if (fusion.apply(event) != touch.apply(event)) changed++
+        }
+        println("Unrelated IMU control (development only): $fresh/$total fresh; $accepted/${streams.size} motion fits; $changed altered outputs")
+    }
+
     private fun tune(episodes: List<Episode>, raw: Map<Int, Score>): Reference {
         // Select on development only. Penalize missed/pending gates, DNF, bias and slow error.
         val choices = listOf(.8f, 1.4f, 2.5f).flatMap { hz ->
@@ -156,7 +181,12 @@ object TouchBenchmark {
             clean.passed == 5 && clean.dock == 8775L) { clean }
         val episodes = ids.map { episode(dir, it) }
         val raw = episodes.associate { it.id to evaluate(it.trace, Raw()) }
-        val ref = if (split == "dev") tune(episodes, raw) else error("Freeze development settings before testing")
+        if (split == "dev") stress(root, episodes)
+        val ref = Reference(.8f, 1f, 2f)
+        if (split == "dev") check(tune(episodes, raw) == ref) { "Development reference selection changed" }
+        val dev = if (split == "dev") episodes else (1..58 step 2).map { episode(dir, it) }
+        val shared = dev.mapNotNull { (it.fit as? FitResult.Success)?.profile }
+            .sortedBy { it.quality.jitter }.let { it[it.size / 2] }
         println("$split: ${episodes.size} participant pairs; reference=$ref; clean control=$clean")
         val results = linkedMapOf<String, MutableMap<Int, Score>>()
         val output = root.resolve("scores-$split.csv")
@@ -173,8 +203,14 @@ object TouchBenchmark {
                         s.missed,5 - s.passed - s.missed,s.dock ?: "").joinToString(","))
                 }
                 add("Raw", raw.getValue(e.id))
-                add("OneEuro", evaluate(e.trace, ref.create()))
-                add("V1", evaluate(e.trace, profile?.let { newFilter(it) } ?: ref.create()))
+                val reference = evaluate(e.trace, ref.create())
+                check(reference == evaluate(e.trace, OneEuro())) { "App and runner baselines disagree" }
+                add("OneEuro", reference)
+                add("V1", evaluate(e.trace, profile?.let { originalFilter(it) } ?: ref.create()))
+                add("V2", evaluate(e.trace, profile?.let { newFilter(it) } ?: ref.create()))
+                add("SharedV2", evaluate(e.trace, newFilter(shared)))
+                val ablation = profile?.let { Profile(it.quality, it.means, it.scales, List(it.weights.size) { 0.0 }, -80.0) }
+                add("NoClassifier", evaluate(e.trace, ablation?.let { newFilter(it) } ?: ref.create()))
             }
         }
         for ((name, byId) in results) {

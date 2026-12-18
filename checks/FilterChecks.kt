@@ -10,6 +10,7 @@ object FilterChecks {
     @JvmStatic
     fun main(args: Array<String>) {
         dev.steadyplay.benchmark.TouchBenchmark.verifyMetrics()
+        FusionChecks.runAll()
         WindowChecks.runAll()
         runAll()
         ProfileChecks.runAll()
@@ -57,6 +58,19 @@ object FilterChecks {
         check(abs(checkNotNull(holdPeak(input)).hz - 8.0) <= .25)
         check(holdPeak(capture(0.0)) == null)
         val profile = fitted(input)
+        // An ordinary turn spans many events. Include intervals near 60, 120 and
+        // 165 Hz, without assuming a phone actually delivers these touch rates.
+        for (period in listOf(17L, 8L, 6L, 4L)) {
+            val ramp = newFilter(profile)
+            var latest = Stick.ZERO
+            for (ms in 0L..620L step period) {
+                val t = ((ms - 500L) / 100f).coerceIn(0f, 1f)
+                val point = Stick(.8f * t, .8f * (t - 1))
+                latest = ramp.apply(Sample(ms, point, if (ms == 0L) Contact.DOWN else Contact.MOVE))
+                if (ms in 565..590) check(latest.x + latest.y > 0) { "Late ramp at $period ms" }
+            }
+            check(latest.x > .75 && ramp.heldAt(1400, latest) == Stick(.8f, 0f))
+        }
         val repeated = fitted(input)
         check(profile.weights == repeated.weights && profile.intercept == repeated.intercept)
         check(profile.quality.holds >= 20 && profile.quality.turns >= 20)

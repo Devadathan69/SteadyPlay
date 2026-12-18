@@ -6,12 +6,12 @@ import kotlin.math.hypot
 /**
  * Two-dimensional One Euro reference for integration. Casiez et al., CHI 2012.
  * Use a shared cutoff from the vector speed to avoid axis-dependent steering.
- * Parameters are starting values, pending tuning on development traces.
+ * Defaults frozen on the odd-ID development split; see docs/Replay-Benchmark.md.
  */
 class OneEuro(
-    private val minHz: Float = 1.4f,
-    private val beta: Float = 2f,
-    private val derivativeHz: Float = 1f
+    private val minHz: Float = .8f,
+    private val beta: Float = 1f,
+    private val derivativeHz: Float = 2f
 ) : SteeringFilter {
     init { require(minHz > 0f && beta >= 0f && derivativeHz > 0f) }
 

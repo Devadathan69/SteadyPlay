@@ -4,6 +4,7 @@ import dev.steadyplay.input.*
 import kotlin.math.PI
 import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.pow
 
 /** Fit a snapshot on a worker thread. A retry must never replace a previous profile. */
 fun fit(samples: List<MarkedSample>): FitResult = when (val data = trainingSet(samples)) {
@@ -14,14 +15,22 @@ fun fit(samples: List<MarkedSample>): FitResult = when (val data = trainingSet(s
 /** Each live run and each replay lane needs its own history. V1 profiles are touch only. */
 fun newFilter(profile: Profile, useMotion: Boolean = false) = PersonalizedFilter(profile, useMotion)
 
+/** Frozen original response for reproducible paired comparison. */
+fun originalFilter(profile: Profile) = PersonalizedFilter(profile, false, legacy = true)
+
 class PersonalizedFilter internal constructor(
     private val profile: Profile,
-    val motionFallback: Boolean
+    val motionFallback: Boolean,
+    private val legacy: Boolean = false
 ) : SteeringFilter {
     private val window = TouchWindow(profile.quality.jitter)
     private var previous: Sample? = null
     private var output = Stick.ZERO
     private var cutoff = HOLD_HZ
+    private var grace = GRACE_MS.toDouble()
+    private var trend = Stick.ZERO
+    private var baseline = Stick.ZERO
+    private var activity = Stick.ZERO
 
     // A deliberate step may arrive with no recent MOVEs. Don't wait for the history
     // window to fill to respond to a change far outside the calibrated noise floor.
@@ -32,6 +41,10 @@ class PersonalizedFilter internal constructor(
         previous = null
         output = Stick.ZERO
         cutoff = HOLD_HZ
+        grace = GRACE_MS.toDouble()
+        trend = Stick.ZERO
+        baseline = Stick.ZERO
+        activity = Stick.ZERO
         window.reset()
     }
 
@@ -46,6 +59,8 @@ class PersonalizedFilter internal constructor(
             window.push(input)
             previous = input
             output = input.stick
+            trend = output
+            baseline = output
             return output
         }
         if (input.ms < last.ms) return output
@@ -58,6 +73,7 @@ class PersonalizedFilter internal constructor(
             previous = input
             return output
         }
+        val activeMs = minOf(dt, grace.toLong())
         output = heldAt(input.ms, output)
         val probability = when {
             delta >= stepThreshold -> 1.0
@@ -66,8 +82,31 @@ class PersonalizedFilter internal constructor(
         }
         // Smoothstep keeps uncertain holds near the low cutoff and confident turns fast.
         val t = ((probability - .25) / .6).coerceIn(0.0, 1.0)
-        cutoff = HOLD_HZ + (TURN_HZ - HOLD_HZ) * t * t * (3 - 2 * t)
-        output = approach(output, input.stick, minOf(dt, GRACE_MS))
+        val confidence = t * t * (3 - 2 * t)
+        if (legacy) {
+            cutoff = HOLD_HZ + (TURN_HZ - HOLD_HZ) * confidence
+        } else {
+            // Short arcs of oscillation also look straight over 80 ms. Require the
+            // trend to clear the user's noise floor before opening up the cutoff.
+            if (dt > 64 || delta >= stepThreshold) {
+                trend = input.stick
+                baseline = input.stick
+                activity = Stick.ZERO
+            } else {
+                trend = approach(trend, input.stick, dt, 2.0)
+                baseline = approach(baseline, input.stick, dt, .65)
+                grace += .2 * (dt.coerceIn(4, 20) - grace)
+            }
+            val noise = profile.quality.jitter.coerceIn(.003, .07)
+            val drift = hypot(trend.x - baseline.x, trend.y - baseline.y)
+            val evidence = ((drift / noise - 2.0) / 3).coerceIn(0.0, 1.0)
+            activity = approach(activity, Stick.normalized(trend.x - baseline.x, trend.y - baseline.y), dt, 1.35)
+            // Average the vector, not the speed: repeated opposing motions cancel.
+            val correction = ((hypot(activity.x, activity.y) - .009 - .16 * noise) / .015).coerceIn(0.0, 1.0)
+            val fast = delta >= stepThreshold || (features != null && features[0] > maxOf(.18, 5 * noise) && features[2] > .85)
+            cutoff = if (fast) TURN_HZ else .74 + correction * 1.65 + confidence * evidence.pow(3) * 23.0
+        }
+        output = approach(output, input.stick, activeMs)
         previous = input
         return output
     }
@@ -77,14 +116,14 @@ class PersonalizedFilter internal constructor(
         val last = previous ?: return latest
         val age = ms - last.ms
         return when {
-            age <= GRACE_MS || latest == last.stick -> latest
+            age <= grace.toLong() || latest == last.stick -> latest
             age >= 770L -> last.stick
-            else -> approach(latest, last.stick, age - GRACE_MS)
+            else -> approach(latest, last.stick, age - grace.toLong())
         }
     }
 
-    private fun approach(from: Stick, target: Stick, dtMs: Long): Stick {
-        val alpha = (1 - exp(-2 * PI * cutoff * dtMs / 1000.0)).toFloat()
+    private fun approach(from: Stick, target: Stick, dtMs: Long, hz: Double = cutoff): Stick {
+        val alpha = (1 - exp(-2 * PI * hz * dtMs / 1000.0)).toFloat()
         return Stick.normalized(from.x + alpha * (target.x - from.x), from.y + alpha * (target.y - from.y))
     }
 
