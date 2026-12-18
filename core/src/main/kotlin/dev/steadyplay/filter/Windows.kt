@@ -147,10 +147,18 @@ private fun List<Double>.median(): Double {
 }
 
 internal fun trainingSet(samples: List<MarkedSample>): TrainingSet {
+    // Enough fast-sweep windows can accumulate before the final cue ends.
+    // Never promote a cancelled or out-of-order snapshot to a complete profile.
+    val first = samples.firstOrNull()?.sample
+    val last = samples.lastOrNull()?.sample
+    if (first?.contact != Contact.DOWN || first.ms != 0L || last?.ms != Calibration.TOTAL_MS ||
+        !last.released || samples.asSequence().zipWithNext { a, b -> a.sample.ms > b.sample.ms }.any { it }) {
+        return TrainingSet.Retry("Repeat all six prompts and keep contact until calibration finishes.")
+    }
     val runs = settledRuns(samples)
     val holds = runs.filterNot { it.first().cue.sweep }.flatten().groupBy { it.cue }
     val retryHold = TrainingSet.Retry(
-        "Too few hold samples. Keep your thumb down and make small corrections near each hold target."
+        "Too few hold samples. Keep your thumb on each hold target and retry, or use One Euro."
     )
     if (holds.size < 2) return retryHold
     val deviations = mutableListOf<Double>()

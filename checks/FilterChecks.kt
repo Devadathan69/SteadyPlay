@@ -59,6 +59,9 @@ object FilterChecks {
         check(profile.quality.holds >= 20 && profile.quality.turns >= 20)
         check(fit(emptyList()) is FitResult.Retry)
         check(fit(input.take(1000)) is FitResult.Retry)
+        val interrupted = input.take(2900) + input.last().let { it.copy(sample = it.sample.copy(ms = 29000)) }
+        check(fit(interrupted) is FitResult.Retry) { "An interrupted final sweep produced a profile" }
+        check(fit(input.toMutableList().apply { java.util.Collections.swap(this, 500, 501) }) is FitResult.Retry)
         val clean = fitted(capture(0.0))
         val filter = newFilter(profile)
         val center = Sample(0, Stick.ZERO, Contact.DOWN)
