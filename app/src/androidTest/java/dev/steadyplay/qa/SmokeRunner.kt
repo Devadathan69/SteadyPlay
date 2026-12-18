@@ -387,14 +387,20 @@ class SmokeRunner : Instrumentation() {
             SystemClock.uptimeMillis().also { touch(it, 0, MotionEvent.ACTION_DOWN, rest) }
         }
         var captured = false
+        var nextMove = paused + 16L
         while (true) {
             val elapsed = ui {
                 val now = SystemClock.uptimeMillis()
                 val ms = cal.progress(now)
                 if (ms == Calibration.TOTAL_MS) return@ui ms
                 check(board.calibration === cal && pad.held)
-                val target = Calibration.cueAt(ms).target(ms % Calibration.PHASE_MS)
-                touch(resume, now - resume, MotionEvent.ACTION_MOVE, Finger(0, target.x, target.y))
+                // Preserve the synthetic 16 ms input clock when the instrumentation
+                // thread is descheduled. UI stalls must not create training gaps.
+                while (nextMove <= ms) {
+                    val target = Calibration.cueAt(nextMove).target(nextMove % Calibration.PHASE_MS)
+                    touch(resume, nextMove - paused, MotionEvent.ACTION_MOVE, Finger(0, target.x, target.y))
+                    nextMove += 16L
+                }
                 ms
             }
             if (elapsed == Calibration.TOTAL_MS) break
@@ -406,11 +412,33 @@ class SmokeRunner : Instrumentation() {
             SystemClock.sleep(45)
         }
         await { board.calibration == null }
-        ui { check(cal.hasCoverage()) }
+        ui {
+            check(cal.hasCoverage())
+            check(board.usingFilter) { "Expected an active profile, fit returned ${dev.steadyplay.filter.fit(cal.samples)}" }
+        }
         assertReset()
         click("Recalibrate")
         click("Cancel")
         assertReset()
         pass("six timed calibration cues, pause on lift, resume, coverage, retry and cancel")
+        stage = "personalized steering"
+        ui {
+            check(button("Personalized").isEnabled && board.usingFilter)
+            val startMs = SystemClock.uptimeMillis() - 300
+            touch(startMs, 0, MotionEvent.ACTION_DOWN, Finger(0, 0f, -.6f))
+            touch(startMs, 10, MotionEvent.ACTION_MOVE, Finger(0, .025f, -.6f))
+            check(board.drive.lane.stick.x in .0001f.. .024f) { "Fitted filter did not smooth the input" }
+            touch(startMs, 200, MotionEvent.ACTION_UP, rest)
+        }
+        click("Replay")
+        await { board.ended && board.replay?.ended == true }
+        ui {
+            val replay = checkNotNull(board.replay)
+            check(replay.lanes.size == 3 && !board.showFusion)
+            check(replay.lanes[0].display.x != replay.lanes[2].display.x)
+        }
+        capture("profile-replay")
+        click("Drive")
+        pass("trained profile survives cancelled retry and drives a distinct third replay lane")
     }
 }

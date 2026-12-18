@@ -22,7 +22,8 @@ object Palette {
 enum class SteeringMode(val label: String, val color: Int) {
     RAW("Raw", Palette.GOLD),
     ONE_EURO("One Euro", Palette.LIME),
-    PERSONALIZED("Personalized", Palette.CYAN)
+    PERSONALIZED("Personalized", Palette.CYAN),
+    FUSION("Motion", Palette.CORAL)
 }
 
 /** Draw all board elements in the simulator's coordinate system. */
@@ -46,6 +47,7 @@ class Board(context: Context) : View(context) {
     var ended = false
     var held = false
     var mode = SteeringMode.RAW
+    var showFusion = false
     val usingFilter get() = mode != SteeringMode.RAW
     var onFrameDrawn: (() -> Unit)? = null
     private var previousTenth = -1L
@@ -176,6 +178,7 @@ class Board(context: Context) : View(context) {
         c.drawLine(193f, 134f, 205f, 122f, ink)
         if (compare == null) drawRover(c, lead, 0, Palette.LIME)
         else for (i in compare.lanes.indices) {
+            if (i == SteeringMode.FUSION.ordinal && !showFusion) continue
             drawRover(c, compare.lanes[i], i, SteeringMode.entries[i].color)
         }
         trackStarted = true
@@ -185,6 +188,7 @@ class Board(context: Context) : View(context) {
                 SteeringMode.RAW -> "01  /  RAW"
                 SteeringMode.ONE_EURO -> "01  /  ONE EURO"
                 SteeringMode.PERSONALIZED -> "PERSONALIZED  /  TOUCH ONLY"
+                SteeringMode.FUSION -> "EXPERIMENTAL  /  MOTION"
             }
             label(c, modeLabel, 335f, 305f, 25f, Palette.LIME, true)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
@@ -210,15 +214,17 @@ class Board(context: Context) : View(context) {
         } else {
             label(c, if (compare.trace.simulated) "SIMULATED INPUT" else "YOUR INPUT", 335f, 305f, 27f, Palette.TEXT, true)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
-            val three = compare.lanes.size == 3
+            val compact = compare.lanes.size >= 3
             for (i in compare.lanes.indices) {
+                if (i == SteeringMode.FUSION.ordinal && !showFusion) continue
                 val laneMode = SteeringMode.entries[i]
-                val y = if (three) 362f + 58f * i else 381f + 78f * i
-                label(c, laneMode.label, 335f, y, if (three) 30f else 34f, laneMode.color)
-                score(c, compare.lanes[i].display, y, laneMode.color, if (three) 549f else 497f)
+                val y = if (showFusion) 352f + 46f * i else if (compact) 362f + 58f * i else 381f + 78f * i
+                label(c, laneMode.label, 335f, y, if (compact) 30f else 34f, laneMode.color)
+                score(c, compare.lanes[i].display, y, laneMode.color, if (compact) 549f else 497f)
             }
             val note = when {
-                three -> "Same input   /   Touch only   /   100%"
+                showFusion -> "Experimental motion   /   100%"
+                compact -> "Same input   /   Touch only   /   100%"
                 ended -> "Replay complete"
                 else -> "Same input   /   Two paths"
             }

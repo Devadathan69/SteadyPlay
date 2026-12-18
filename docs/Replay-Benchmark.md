@@ -63,3 +63,9 @@ SHA-256 of untracked per-run CSVs, generated with JDK 17 on Linux:
 d7473357324aa476c5a1ce244103565d3130256ce6c15e33818e6120eb8033f4  scores-dev.csv
 942abd827ad0db8f21d6afa68206b286f02159bbd4397a24ad7d4cd5e7f9d8b8  scores-test.csv
 ```
+
+## Android verification
+
+API 36 x86_64 Android Emulator, Pixel 7 hardware profile, synthetic input, 18 December 2026. The instrumentation runner passed all 11 checks (`STEADYPLAY_PASS`), including six-prompt on-device fitting, cancelled recalibration retaining the prior profile, smoothing a new movement, and replaying a distinct third lane. The first run exposed a scheduler-dependent test: waiting 45 ms between injected moves plus emulator overhead could leave too few valid training windows. The runner now timestamps scripted positions every 16 ms and delivers outstanding events together when delayed. The app's 64 ms training-gap rule was not relaxed. The raw full-stick route took 7,020 ms and the tuned reference 7,120 ms to dock. Those are course times, not algorithmic delays. The older Xiaomi report describes a different build and reference.
+
+No physical iQOO measurement or successful real paired motion trial has been made. On the target phone, use Device to compare closest-to-60 and highest supported same-resolution modes. Record actual display rate, draw rate, timing percentiles, proxy coverage and sensor freshness. Do not interpret a selected mode as delivered FPS or a software draw timestamp as touch-to-photon latency. Keep experimental motion off by default until paired results show benefit at comparable response time.

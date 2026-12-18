@@ -35,12 +35,12 @@ class ComparisonPlot(context: Context) : View(context) {
         invalidate()
     }
 
-    fun append(time: Long, lanes: List<Lane>) {
+    fun append(time: Long, lanes: List<Lane>, showFusion: Boolean) {
         // Keep one frame per 4 ms bucket. This bounds memory even on very fast displays.
         if (count == 0 || time / 4 != ms[count - 1] / 4) count++
         val index = count - 1
         ms[index] = time
-        laneCount = lanes.size
+        laneCount = if (showFusion) lanes.size else minOf(3, lanes.size)
         for (i in lanes.indices) {
             xValues[i][index] = lanes[i].stick.x
             yValues[i][index] = lanes[i].stick.y
@@ -49,7 +49,7 @@ class ComparisonPlot(context: Context) : View(context) {
     }
 
     fun showResult(lanes: List<Lane>) {
-        labels = lanes.mapIndexed { i, lane ->
+        labels = lanes.take(laneCount).mapIndexed { i, lane ->
             val c = lane.display
             val time = if (c.finished) String.format(Locale.US, "%.3f s", c.elapsedMs / 1000.0) else "DNF"
             "${SteeringMode.entries[i].label}  $time"
@@ -69,16 +69,16 @@ class ComparisonPlot(context: Context) : View(context) {
             trace(c, xValues, 0f, h, 0f, w, end - 2000, 2000L)
             return
         }
-        val size = minOf(13f * dp, w / 25f, h / 12f)
+        val size = minOf(13f * dp, w / 26f, h / 13f)
         ink.style = Paint.Style.FILL
         ink.textSize = size
         for (i in labels.indices) {
             ink.color = SteeringMode.entries[i].color
             val space = w - ink.measureText(labels[i])
             val x = when (i) { 0 -> 0f; 1 -> space; else -> space / 2 }
-            c.drawText(labels[i], x, if (i < 2) size else size * 2.25f, ink)
+            c.drawText(labels[i], x, if (i < 2) size else size * (2.25f + (i-2) * 1.25f), ink)
         }
-        val top = size * if (laneCount == 3) 2.8f else 1.6f
+        val top = size * (1.6f + (laneCount - 2) * 1.25f)
         val half = (h - top - 1.4f * size) / 2
         ink.color = Palette.MUTED
         c.drawText("X", 0f, top + half * .47f + size * .33f, ink)

@@ -20,6 +20,21 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import kotlin.math.roundToInt
 
+/** Count changed measurements across re-grips, never just sensor availability. */
+private class FusionRun(private val filter: MotionFilter) : SteeringFilter by filter {
+    var samples = 0
+        private set
+    var corrected = 0
+        private set
+
+    override fun apply(input: Sample): Stick {
+        val stick = filter.apply(input)
+        samples++
+        if (filter.usingMotion) corrected++
+        return stick
+    }
+}
+
 /** Keep reset, quiet-contact projection and course physics outside the measurement. */
 private class TimedFilter(private val filter: SteeringFilter, private val metrics: DeviceMetrics) :
     SteeringFilter by filter {
@@ -50,6 +65,10 @@ class MainActivity : Activity() {
     private var fitting: Future<*>? = null
     private var profile: Profile? = null
     private var runProfile: Profile? = null
+    private var motionProfile: MotionProfile? = null
+    private var peak: HoldPeak? = null
+    private var liveFusion: FusionRun? = null
+    private var replayFusion: FusionRun? = null
     private var retry: String? = null
     private lateinit var motion: MotionSource
     private lateinit var metrics: DeviceMetrics
@@ -188,15 +207,21 @@ class MainActivity : Activity() {
     private fun nextMode() = when (mode) {
         SteeringMode.RAW -> SteeringMode.ONE_EURO
         SteeringMode.ONE_EURO -> if (profile != null) SteeringMode.PERSONALIZED else SteeringMode.RAW
-        SteeringMode.PERSONALIZED -> SteeringMode.RAW
+        SteeringMode.PERSONALIZED -> if (motionProfile != null) SteeringMode.FUSION else SteeringMode.RAW
+        SteeringMode.FUSION -> SteeringMode.RAW
     }
 
     private fun prepareDrive() {
         runProfile = profile
+        liveFusion = null
         val filter = when (mode) {
             SteeringMode.RAW -> Raw()
             SteeringMode.ONE_EURO -> Blend(OneEuro(), level / 100f)
             SteeringMode.PERSONALIZED -> Blend(newFilter(checkNotNull(runProfile)), level / 100f)
+            SteeringMode.FUSION -> {
+                val combined = withMotion(newFilter(checkNotNull(runProfile)), checkNotNull(motionProfile))
+                Blend(FusionRun(combined).also { liveFusion = it }, level / 100f)
+            }
         }
         board.mode = if (level == 0) SteeringMode.RAW else mode
         board.drive = Drive(Lane(TimedFilter(filter, metrics)))
@@ -249,7 +274,8 @@ class MainActivity : Activity() {
             comparing -> "Horizontal input  ·  2 s"
             board.drive.started -> "Reset to change assist"
             retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
-            mode == SteeringMode.PERSONALIZED -> "Touch only · Strength $level%"
+            mode == SteeringMode.FUSION -> "Experimental · Touch fallback"
+            mode == SteeringMode.PERSONALIZED -> if (motionProfile == null) "Touch only · Strength $level%" else "Tap above for motion assist"
             mode == SteeringMode.ONE_EURO && profile != null -> "Tap above for Personalized"
             filtered -> "Strength   $level%"
             else -> "Tap above for One Euro"
@@ -264,6 +290,8 @@ class MainActivity : Activity() {
         fitting?.cancel(true)
         fitting = null
         board.replay = null
+        replayFusion = null
+        board.showFusion = false
         board.calibration = null
         prepareDrive()
         board.ended = false
@@ -294,8 +322,15 @@ class MainActivity : Activity() {
         }
         val samples = cal.samples.toList()
         fitting = worker.submit {
+            var paired: MotionProfile? = null
+            var frequency: HoldPeak? = null
             val result = try {
-                fit(samples)
+                fit(samples).also {
+                    if (it is FitResult.Success) {
+                        paired = fitMotion(samples)
+                        frequency = holdPeak(samples)
+                    }
+                }
             } catch (error: RuntimeException) {
                 android.util.Log.e("SteadyPlay", "Touch model fit failed", error)
                 FitResult.Retry("Could not fit the touch model. Please repeat calibration.")
@@ -304,6 +339,10 @@ class MainActivity : Activity() {
                 // Cancellation may race a queued result, even after a new attempt starts.
                 if (active && !isFinishing && !isDestroyed && board.calibration === cal) {
                     fitting = null
+                    if (result is FitResult.Success) {
+                        motionProfile = paired
+                        peak = frequency
+                    }
                     finishFit(result)
                 }
             }
@@ -319,7 +358,8 @@ class MainActivity : Activity() {
                 retry = null
                 profile = result.profile
                 mode = SteeringMode.PERSONALIZED
-                "Personalized steering ready. See Device for session details."
+                if (motionProfile == null) "Personalized touch ready. Motion did not qualify."
+                else "Personalized touch ready. Experimental motion assist is available."
             }
             is FitResult.Retry -> {
                 retry = result.reason
@@ -338,7 +378,16 @@ class MainActivity : Activity() {
             board.drive.finish(now)
         } else Trace.tutorial()
         val lanes = mutableListOf(Lane(Raw()), Lane(OneEuro()))
-        runProfile?.let { lanes.add(Lane(newFilter(it))) }
+        replayFusion = null
+        board.showFusion = false
+        runProfile?.let { p ->
+            lanes.add(Lane(newFilter(p)))
+            motionProfile?.takeIf { trace.samples.any { it.motion != null } }?.let { paired ->
+                val trial = FusionRun(withMotion(newFilter(p), paired))
+                replayFusion = trial
+                lanes.add(Lane(trial))
+            }
+        }
         board.replay = Replay(trace, lanes)
         board.clearTracks()
         board.ended = false
@@ -381,15 +430,19 @@ class MainActivity : Activity() {
             mode == SteeringMode.RAW -> "Raw drive"
             else -> "${mode.label} drive · $level%"
         }
-        lastReport = "$source\n${metrics.report()}\n${motion.report()}"
         metrics.stop()
         motion.stop()
+        val fusion = liveFusion?.takeIf { it.samples > 0 && board.calibration == null }?.let {
+            "\nMotion changed ${it.corrected}/${it.samples} samples; others used touch."
+        }.orEmpty()
+        lastReport = "$source\n${metrics.report()}\n${motion.report()}$fusion"
     }
 
     private fun showReport() {
         val message = buildString {
             appendLine(if (fastRefresh) "Requested: highest refresh rate" else "Requested: closest to 60 Hz")
-            appendLine("Steering uses touch only. Motion is for diagnostics.")
+            appendLine(if (motionProfile == null) "Touch only · no reliable motion fit"
+                else "Experimental motion available · falls back to touch")
             retry?.let { appendLine("\n$it") }
             val quality = profile?.quality
             if (quality == null) {
@@ -399,6 +452,8 @@ class MainActivity : Activity() {
                 appendLine("Usable windows: ${quality.holds} hold, ${quality.turns} sweep")
                 appendLine(String.format(Locale.US, "Jitter %.3f, deflection %.3f stick radii",
                     quality.jitter, quality.deflection))
+                appendLine(peak?.let { String.format(Locale.US, "Repeatable hold variation: %.1f Hz", it.hz) }
+                    ?: "No consistent hold frequency detected")
             }
             appendLine()
             append(lastReport ?: "Drive or calibrate to collect device measurements.")
@@ -414,6 +469,8 @@ class MainActivity : Activity() {
         if (profile != null) {
             dialog.setNegativeButton("Delete profile") { _, _ ->
                 profile = null
+                motionProfile = null
+                peak = null
                 mode = SteeringMode.RAW
                 retry = null
                 lastReport = null
@@ -458,8 +515,9 @@ class MainActivity : Activity() {
             }
             comparison != null -> {
                 comparison.seekForward(now - replayStart)
+                board.showFusion = (replayFusion?.corrected ?: 0) > 0
                 board.elapsed = comparison.positionMs
-                plot.append(board.elapsed, comparison.lanes)
+                plot.append(board.elapsed, comparison.lanes, board.showFusion)
                 pad.demo = comparison.lanes.first().stick
                 pad.invalidate()
                 board.ended = comparison.ended
