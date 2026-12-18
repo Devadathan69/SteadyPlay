@@ -34,7 +34,24 @@ object FilterChecks {
         return result.profile
     }
 
+    private fun knownResponse() {
+        // At 0.5 radii/s an 80 ms window gives net=0.04, z=2 and logit=4.
+        // The same path under a less sensitive calibration gives z=-2 instead.
+        fun follow(mean: Double): Float {
+            val profile = Profile(FitQuality(100, 100, .01, .68),
+                listOf(mean, 0.0, 0.0, 0.0, 0.0), listOf(.01, 1.0, 1.0, 1.0, 1.0),
+                listOf(2.0, 0.0, 0.0, 0.0, 0.0), 0.0)
+            val filter = newFilter(profile)
+            filter.apply(Sample(0, Stick.ZERO, Contact.DOWN))
+            var out = Stick.ZERO
+            for (i in 1..40) out = filter.apply(Sample(10L * i, Stick(i * .005f, 0f), Contact.MOVE))
+            return out.x
+        }
+        check(follow(.02) > .195f && follow(.06) < .17f) { "Learned normalizer did not change response" }
+    }
+
     fun runAll() {
+        knownResponse()
         val input = capture(.014)
         val profile = fitted(input)
         val repeated = fitted(input)

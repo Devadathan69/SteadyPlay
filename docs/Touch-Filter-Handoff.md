@@ -20,6 +20,10 @@ Give every filter the same fixed-duration episode with external intent labels. A
 
 The initial response uses a 1.6–48 Hz cutoff with a smooth transition from probability 0.25 to 0.85. A single step exceeding the larger of six times the jitter and 18% of comfortable deflection (bounded to 0.10–0.50 radii) uses the fast cutoff immediately. A sparse contact resumes settling after 16 ms and reaches the last measured position by 770 ms. These values still require tuning.
 
+Training gives holds and sweeps equal total weight for both normalization and logistic loss. Features are clipped at ±4 standard deviations. The deterministic fit uses 480 full-batch updates, L2 = 0.001 and an unpenalized intercept.
+
+Hand check: move right by 0.005 stick radii every 10 ms. Over 80 ms, net displacement is 0.04, path speed is 0.5 radii/s and straightness is 1. For a test profile with net mean 0.02, scale 0.01, weight 2 and all other coefficients zero, the logit is 4 and turn probability is 0.982. Changing the mean to 0.06 gives −4 and 0.018. `FilterChecks` verifies that the same drag follows the fast and slow responses respectively.
+
 ## Checks
 
 `WindowChecks.runAll()`, `FilterChecks.runAll()` and `ProfileChecks.runAll()` are ready to add to the shared `Verify.kt` entry point. Until then, run the standalone entry point with a Kotlin 2.2+ CLI and JDK 17 from the repository root:
