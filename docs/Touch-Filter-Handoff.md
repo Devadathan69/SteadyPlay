@@ -10,6 +10,10 @@ This branch supplies a touch-only model. Its synthetic checks are regressions, n
 4. Use `Lane(Blend(newFilter(profile), level / 100f))` for a new live run. Freeze the strength and profile for that run. For comparison, construct independent `Lane(Raw())`, `Lane(OneEuro())`, and `Lane(newFilter(profile))` instances. Use full strength on replay. Keep a reference to the **run's** profile so later recalibration cannot silently alter a replay.
 5. `newFilter(profile, useMotion = true)` returns the touch path with `motionFallback == true`. Label it touch only and suppress the duplicate lane. Version 1 never uses sensor data.
 
+### Optional storage
+
+On a personal phone, instantiate `dev.steadyplay.profile.ProfileStore(context, personalDeviceOptIn = true)` after opt-in. On a worker thread call `save(profile, grip, rotation)` and check its Boolean result. There is one app-private slot. `load(grip, rotation)` returns null if the profile is absent, invalid, or incompatible with that grip and display rotation. Use `Grip.LEFT`, `Grip.RIGHT` or `Grip.TWO_HANDED` and Android's `Surface.ROTATION_*` values. `delete()` is available even without opt-in; clear the in-memory profile and return to Raw as well. Storage is disabled by default.
+
 ## Hans: comparisons
 
 Give every filter the same fixed-duration episode with external intent labels. A trace cut at the live player's dock time can truncate another lane. Compare the 50% sustained turn crossing against raw, not the time difference at the dock. Include slow corrections and a sharp turn after an event gap. Freeze the reference and touch settings on development data before scoring evaluation traces.

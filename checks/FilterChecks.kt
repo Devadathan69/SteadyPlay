@@ -74,6 +74,8 @@ object FilterChecks {
             Sample(i * 10L, point, if (i == 0) Contact.DOWN else Contact.MOVE)
         }
         val touch = newFilter(profile)
+        val bytes = checkNotNull(ProfileCodec.encode(StoredProfile(profile, Grip.RIGHT, 1)))
+        val restored = newFilter(checkNotNull(ProfileCodec.decode(bytes)).profile)
         val fallback = newFilter(profile, useMotion = true)
         check(!touch.motionFallback && fallback.motionFallback)
         val off = Blend(newFilter(profile), 0f)
@@ -82,6 +84,7 @@ object FilterChecks {
         var error = 0.0
         for (s in jitter) {
             val actual = touch.apply(s)
+            check(restored.apply(s) == actual) { "Profile reload changed steering" }
             val motion = if (s.ms in 500L..900L) null else Motion(1f, .1f, .2f, .3f, 1f, 2f, 9f)
             check(fallback.apply(s.copy(motion = motion)) == actual)
             check(off.apply(s) == s.stick)
