@@ -93,6 +93,34 @@ object TouchBenchmark {
 
     private fun List<Double>.median(): Double = sorted().let { (it[(size - 1) / 2] + it[size / 2]) / 2 }
     private fun List<Int>.p95(): Int = sorted()[ceil(size * .95).toInt() - 1]
+
+    fun verifyMetrics() {
+        // Off-tick crossings distinguish event response from the 5 ms physics clock.
+        fun step(at: Long, glitch: Boolean = false): Trace {
+            val up = Stick(0f, -.8f)
+            val right = Stick(.8f, 0f)
+            return Trace(buildList {
+                add(Sample(0, up, Contact.DOWN))
+                if (glitch) {
+                    add(Sample(3050, right, Contact.MOVE))
+                    add(Sample(3069, up, Contact.MOVE))
+                }
+                add(Sample(at, right, Contact.MOVE))
+                add(Sample(9500, Stick.ZERO, Contact.UP))
+            }, 9500, simulated = true)
+        }
+        val s = evaluate(step(3132, true), Raw())
+        check(s.crossing == 3132 && s.rms < 1e-6 && s.bias < 1e-6)
+        check(abs(s.slowError - .12 / sqrt(2.0)) < 1e-6)
+        check(evaluate(step(4200), Raw()).crossing == null)
+        val constant = object : SteeringFilter {
+            override fun reset() = Unit
+            override fun apply(input: Sample) = Stick.ZERO
+        }
+        val stopped = evaluate(step(3125), constant)
+        check(stopped.rms == 0.0 && abs(stopped.bias - .8) < 1e-6 && stopped.dock == null && stopped.passed == 0)
+        println("PASS  replay RMS, bias, slow-error, sustained crossing, non-crossing and DNF")
+    }
     private data class Reference(val min: Float, val beta: Float, val derivative: Float) {
         fun create() = OneEuro(min, beta, derivative)
         override fun toString() = "$min/$beta/$derivative"

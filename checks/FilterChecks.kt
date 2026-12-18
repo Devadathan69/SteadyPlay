@@ -9,6 +9,7 @@ import kotlin.math.*
 object FilterChecks {
     @JvmStatic
     fun main(args: Array<String>) {
+        dev.steadyplay.benchmark.TouchBenchmark.verifyMetrics()
         WindowChecks.runAll()
         runAll()
         ProfileChecks.runAll()
