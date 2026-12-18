@@ -5,9 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
-import dev.steadyplay.course.Course
+import dev.steadyplay.course.Lane
 import dev.steadyplay.course.RUN_LIMIT_MS
-import dev.steadyplay.input.Stick
 import java.util.Locale
 
 /**
@@ -16,17 +15,14 @@ import java.util.Locale
  */
 class ComparisonPlot(context: Context) : View(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val rawPath = Path()
-    private val referencePath = Path()
     private val capacity = (RUN_LIMIT_MS / 4).toInt() + 1
     private val ms = LongArray(capacity)
-    private val rawX = FloatArray(capacity)
-    private val rawY = FloatArray(capacity)
-    private val refX = FloatArray(capacity)
-    private val refY = FloatArray(capacity)
+    private val paths = Array(SteeringMode.entries.size) { Path() }
+    private val xValues = Array(paths.size) { FloatArray(capacity) }
+    private val yValues = Array(paths.size) { FloatArray(capacity) }
     private var count = 0
-    private var rawLabel = ""
-    private var refLabel = ""
+    private var laneCount = 0
+    private var labels = emptyList<String>()
     private var endLabel = ""
     private val dp = resources.displayMetrics.density
     var overview = false
@@ -39,24 +35,27 @@ class ComparisonPlot(context: Context) : View(context) {
         invalidate()
     }
 
-    fun append(time: Long, a: Stick, b: Stick) {
+    fun append(time: Long, lanes: List<Lane>) {
         // Keep one frame per 4 ms bucket. This bounds memory even on very fast displays.
         if (count == 0 || time / 4 != ms[count - 1] / 4) count++
         val index = count - 1
         ms[index] = time
-        rawX[index] = a.x
-        refX[index] = b.x
-        rawY[index] = a.y
-        refY[index] = b.y
+        laneCount = lanes.size
+        for (i in lanes.indices) {
+            xValues[i][index] = lanes[i].stick.x
+            yValues[i][index] = lanes[i].stick.y
+        }
         invalidate()
     }
 
-    fun showResult(raw: Course, ref: Course) {
-        fun finish(c: Course) = if (c.finished) String.format(Locale.US, "%.3f s", c.elapsedMs / 1000.0) else "DNF"
-        rawLabel = "Raw  " + finish(raw)
-        refLabel = "One Euro  " + finish(ref)
+    fun showResult(lanes: List<Lane>) {
+        labels = lanes.mapIndexed { i, lane ->
+            val c = lane.display
+            val time = if (c.finished) String.format(Locale.US, "%.3f s", c.elapsedMs / 1000.0) else "DNF"
+            "${SteeringMode.entries[i].label}  $time"
+        }
         endLabel = String.format(Locale.US, "%.2f s", ms[count - 1] / 1000.0)
-        contentDescription = "Course times. $rawLabel. $refLabel. Full horizontal and vertical steering history."
+        contentDescription = "Course times. ${labels.joinToString(". ")}. Full horizontal and vertical steering history."
         overview = true
         invalidate()
     }
@@ -67,28 +66,32 @@ class ComparisonPlot(context: Context) : View(context) {
         val w = width.toFloat()
         val end = ms[count - 1]
         if (!overview) {
-            trace(c, rawX, refX, 0f, h, 0f, w, end - 2000, 2000L)
+            trace(c, xValues, 0f, h, 0f, w, end - 2000, 2000L)
             return
         }
         val size = minOf(13f * dp, w / 25f, h / 12f)
         ink.style = Paint.Style.FILL
         ink.textSize = size
-        ink.color = Palette.GOLD
-        c.drawText(rawLabel, 0f, size, ink)
-        ink.color = Palette.LIME
-        c.drawText(refLabel, w - ink.measureText(refLabel), size, ink)
+        for (i in labels.indices) {
+            ink.color = SteeringMode.entries[i].color
+            val space = w - ink.measureText(labels[i])
+            val x = when (i) { 0 -> 0f; 1 -> space; else -> space / 2 }
+            c.drawText(labels[i], x, if (i < 2) size else size * 2.25f, ink)
+        }
+        val top = size * if (laneCount == 3) 2.8f else 1.6f
+        val half = (h - top - 1.4f * size) / 2
         ink.color = Palette.MUTED
-        c.drawText("X", 0f, h * .305f + size * .33f, ink)
-        c.drawText("Y", 0f, h * .70f + size * .33f, ink)
+        c.drawText("X", 0f, top + half * .47f + size * .33f, ink)
+        c.drawText("Y", 0f, top + half * 1.53f + size * .33f, ink)
         val left = size * 1.35f
         c.drawText("0 s", left, h - size * .28f, ink)
         c.drawText(endLabel, w - ink.measureText(endLabel), h - size * .28f, ink)
         val span = end.coerceAtLeast(1L)
-        trace(c, rawX, refX, h * .14f, h * .47f, left, w, 0, span)
-        trace(c, rawY, refY, h * .535f, h * .865f, left, w, 0, span)
+        trace(c, xValues, top, top + half * .94f, left, w, 0, span)
+        trace(c, yValues, top + half * 1.06f, top + half * 2f, left, w, 0, span)
     }
 
-    private fun trace(c: Canvas, raw: FloatArray, ref: FloatArray,
+    private fun trace(c: Canvas, values: Array<FloatArray>,
                       top: Float, bottom: Float, left: Float, right: Float, from: Long, span: Long) {
         val mid = (top + bottom) * .5f
         val half = (bottom - top) * .45f
@@ -103,27 +106,19 @@ class ComparisonPlot(context: Context) : View(context) {
                 c.drawLine(t, top, t, bottom, ink)
             }
         }
-        rawPath.rewind()
-        referencePath.rewind()
         var index = count - 1
         while (index > 0 && ms[index - 1] >= from) index--
-        for (i in index until count) {
-            val x = left + (right - left) * (ms[i] - from) / span
-            val a = mid - raw[i] * half
-            val b = mid - ref[i] * half
-            if (i == index) {
-                rawPath.moveTo(x, a)
-                referencePath.moveTo(x, b)
-            } else {
-                rawPath.lineTo(x, a)
-                referencePath.lineTo(x, b)
+        for (lane in 0 until laneCount) {
+            val path = paths[lane]
+            path.rewind()
+            for (i in index until count) {
+                val x = left + (right - left) * (ms[i] - from) / span
+                val y = mid - values[lane][i] * half
+                if (i == index) path.moveTo(x, y) else path.lineTo(x, y)
             }
+            ink.strokeWidth = dp * (1.1f + (laneCount - lane - 1))
+            ink.color = SteeringMode.entries[lane].color
+            c.drawPath(path, ink)
         }
-        ink.strokeWidth = dp * 2.1f
-        ink.color = Palette.GOLD
-        c.drawPath(rawPath, ink)
-        ink.strokeWidth = dp * 1.1f
-        ink.color = Palette.LIME
-        c.drawPath(referencePath, ink)
     }
 }

@@ -2,6 +2,7 @@ package dev.steadyplay
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -9,9 +10,27 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
+import dev.steadyplay.capture.MotionSource
 import dev.steadyplay.course.*
+import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
+import dev.steadyplay.performance.DeviceMetrics
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import kotlin.math.roundToInt
+
+/** Keep reset, quiet-contact projection and course physics outside the measurement. */
+private class TimedFilter(private val filter: SteeringFilter, private val metrics: DeviceMetrics) :
+    SteeringFilter by filter {
+    override fun apply(input: Sample): Stick {
+        val start = System.nanoTime()
+        val stick = filter.apply(input)
+        val elapsed = System.nanoTime() - start
+        metrics.inference(elapsed)
+        return stick
+    }
+}
 
 /** Use the same course and input scale within a session in either orientation. */
 @SuppressLint("SetTextI18n")
@@ -22,16 +41,27 @@ class MainActivity : Activity() {
     private lateinit var replay: Button
     private lateinit var guide: Button
     private lateinit var reset: Button
+    private lateinit var device: Button
     private lateinit var caption: TextView
     private lateinit var slider: SeekBar
     private lateinit var plot: ComparisonPlot
     private lateinit var bottom: FrameLayout
-    private var latestCapture: List<MarkedSample>? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    private var fitting: Future<*>? = null
+    private var profile: Profile? = null
+    private var runProfile: Profile? = null
+    private var retry: String? = null
+    private lateinit var motion: MotionSource
+    private lateinit var metrics: DeviceMetrics
+    private var collecting = false
+    private var fastRefresh = false
+    private var lastReport: String? = null
+    private var reportDialog: AlertDialog? = null
     private var replayStart = 0L
     private var tracing = false
     private var active = false
     private var level = 100
-    private var filtered = false
+    private var mode = SteeringMode.RAW
     private val dp get() = resources.displayMetrics.density
     private fun px(value: Int) = (dp * value).roundToInt()
     private fun rowParams(w: Int, h: Int, weight: Float = 0f) =
@@ -39,6 +69,8 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        motion = MotionSource(this)
+        metrics = DeviceMetrics(this)
         val compact = resources.configuration.screenWidthDp < 480
         val stacked = resources.configuration.screenHeightDp > resources.configuration.screenWidthDp
         val root = LinearLayout(this).apply {
@@ -55,16 +87,18 @@ class MainActivity : Activity() {
             setPadding(px(10), 0, px(10), px(6))
         }
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        val title = TextView(this).apply {
-            text = if (resources.configuration.screenWidthDp < 340) "SP" else "SteadyPlay"
+        if (!compact) toolbar.addView(TextView(this).apply {
+            text = "SteadyPlay"
             typeface = Typeface.DEFAULT_BOLD
             textSize = 20f
             setTextColor(Palette.TEXT)
             gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
             setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, 2)
-        }
-        toolbar.addView(title, rowParams(0, 48, 1f))
+        }, rowParams(0, 48, 1f))
+        device = button("Device") { showReport() }
+        device.contentDescription = "Device report, refresh rate and session profile"
+        toolbar.addView(device, if (compact) rowParams(0, 48, 1f) else rowParams(78, 48))
         guide = button("Calibrate") { toggleCalibration() }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
@@ -81,7 +115,7 @@ class MainActivity : Activity() {
             setPadding(px(8), px(5), px(8), px(4))
         }
         assist = button("Assist off") {
-            filtered = !filtered
+            mode = nextMode()
             resetDrive()
         }
         caption = TextView(this).apply {
@@ -98,9 +132,9 @@ class MainActivity : Activity() {
             contentDescription = "Filter strength in percent"
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                    if (!user) return
+                    if (!user || !bar.isEnabled) return
                     level = value
-                    board.drive = Drive(Lane(filter()))
+                    prepareDrive()
                     refreshControls()
                 }
                 override fun onStartTrackingTouch(bar: SeekBar) = Unit
@@ -126,7 +160,7 @@ class MainActivity : Activity() {
         }
         root.addView(body, rowParams(-1, 0, 1f))
         setContentView(root)
-        refreshControls()
+        resetDrive()
     }
 
     private fun rounded(color: Int) = GradientDrawable().apply {
@@ -151,31 +185,50 @@ class MainActivity : Activity() {
             setOnClickListener { click() }
         }
 
-    private fun filter(): SteeringFilter = if (filtered) Blend(OneEuro(), level / 100f) else Raw()
+    private fun nextMode() = when (mode) {
+        SteeringMode.RAW -> SteeringMode.ONE_EURO
+        SteeringMode.ONE_EURO -> if (profile != null) SteeringMode.PERSONALIZED else SteeringMode.RAW
+        SteeringMode.PERSONALIZED -> SteeringMode.RAW
+    }
+
+    private fun prepareDrive() {
+        runProfile = profile
+        val filter = when (mode) {
+            SteeringMode.RAW -> Raw()
+            SteeringMode.ONE_EURO -> Blend(OneEuro(), level / 100f)
+            SteeringMode.PERSONALIZED -> Blend(newFilter(checkNotNull(runProfile)), level / 100f)
+        }
+        board.mode = if (level == 0) SteeringMode.RAW else mode
+        board.drive = Drive(Lane(TimedFilter(filter, metrics)))
+    }
 
     private fun refreshControls() {
         val cal = board.calibration != null
         val comparing = board.replay != null
         val overview = comparing && board.ended
         val locked = cal || comparing || board.drive.started
+        val filtered = mode != SteeringMode.RAW
+        device.isEnabled = !locked || board.ended
+        device.alpha = if (device.isEnabled) 1f else .45f
         assist.isEnabled = !locked
         assist.alpha = if (locked) .72f else 1f
         assist.text = when {
+            fitting != null -> "Fitting touch model…"
             cal -> "Touch capture"
             overview -> "Course times"
             comparing -> "Replay"
-            filtered -> "One Euro · $level%"
-            else -> "Assist off"
+            filtered -> "${mode.label} · $level%"
+            else -> "Assist off · Raw"
         }
-        assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap to switch steering mode."
+        assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap for ${nextMode().label}."
         board.keepScreenOn = locked && !board.ended && (!cal || pad.held)
-        pad.isEnabled = !comparing && !board.ended
+        pad.isEnabled = !comparing && !board.ended && fitting == null
         val showPad = if (overview) View.GONE else View.VISIBLE
         if (pad.visibility != showPad) {
             pad.visibility = showPad
             bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
         }
-        guide.text = if (cal) "Cancel" else if (latestCapture == null) "Calibrate" else "Recalibrate"
+        guide.text = if (cal) "Cancel" else if (profile == null) "Calibrate" else "Recalibrate"
         guide.isEnabled = !comparing
         guide.alpha = if (comparing) .45f else 1f
         replay.isEnabled = !cal
@@ -189,12 +242,15 @@ class MainActivity : Activity() {
         slider.visibility = if (filtered && !comparing && !cal) View.VISIBLE else View.INVISIBLE
         plot.visibility = if (comparing) View.VISIBLE else View.GONE
         slider.isEnabled = !locked
-        board.usingFilter = filtered && level > 0
         caption.text = when {
+            fitting != null -> "Session only · Cancel to stop"
             cal -> "Follow the gold ring"
-            overview -> "Full run  ·  100% reference"
+            overview -> "Full trace  ·  100% filters"
             comparing -> "Horizontal input  ·  2 s"
             board.drive.started -> "Reset to change assist"
+            retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
+            mode == SteeringMode.PERSONALIZED -> "Touch only · Strength $level%"
+            mode == SteeringMode.ONE_EURO && profile != null -> "Tap above for Personalized"
             filtered -> "Strength   $level%"
             else -> "Tap above for One Euro"
         }
@@ -204,9 +260,12 @@ class MainActivity : Activity() {
 
     private fun resetDrive() {
         pad.cancel()
+        stopCollection()
+        fitting?.cancel(true)
+        fitting = null
         board.replay = null
         board.calibration = null
-        board.drive = Drive(Lane(filter()))
+        prepareDrive()
         board.ended = false
         board.held = false
         board.elapsed = 0
@@ -227,13 +286,60 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun completeCalibration(cal: Calibration) {
+        pad.cancel()
+        if (!cal.hasCoverage()) {
+            finishFit(FitResult.Retry("Incomplete capture. Follow all six prompts and try again."))
+            return
+        }
+        val samples = cal.samples.toList()
+        fitting = worker.submit {
+            val result = try {
+                fit(samples)
+            } catch (error: RuntimeException) {
+                android.util.Log.e("SteadyPlay", "Touch model fit failed", error)
+                FitResult.Retry("Could not fit the touch model. Please repeat calibration.")
+            }
+            runOnUiThread {
+                // Cancellation may race a queued result, even after a new attempt starts.
+                if (active && !isFinishing && !isDestroyed && board.calibration === cal) {
+                    fitting = null
+                    finishFit(result)
+                }
+            }
+        }
+        board.held = false
+        pad.target = null
+        refreshControls()
+    }
+
+    private fun finishFit(result: FitResult) {
+        val note = when (result) {
+            is FitResult.Success -> {
+                retry = null
+                profile = result.profile
+                mode = SteeringMode.PERSONALIZED
+                "Personalized steering ready. See Device for session details."
+            }
+            is FitResult.Retry -> {
+                retry = result.reason
+                result.reason
+            }
+        }
+        resetDrive()
+        Toast.makeText(this, note, Toast.LENGTH_LONG).show()
+    }
+
     private fun startReplay() {
         val now = SystemClock.uptimeMillis()
         pad.cancel()
+        stopCollection()
         val trace = board.replay?.trace ?: if (board.drive.started) {
             board.drive.finish(now)
         } else Trace.tutorial()
-        board.replay = Replay(trace, listOf(Lane(Raw()), Lane(OneEuro())))
+        val lanes = mutableListOf(Lane(Raw()), Lane(OneEuro()))
+        runProfile?.let { lanes.add(Lane(newFilter(it))) }
+        board.replay = Replay(trace, lanes)
         board.clearTracks()
         board.ended = false
         plot.clear()
@@ -243,15 +349,80 @@ class MainActivity : Activity() {
     }
 
     private fun onSample(t: Long, stick: Stick, event: Contact) {
-        if (board.ended || board.replay != null) return
+        if (!active || board.ended || board.replay != null || fitting != null) return
         val cal = board.calibration
-        if (cal != null) cal.record(t, stick, event)
-        else {
+        if (!collecting) {
+            if (event != Contact.DOWN) return
+            motion.start()
+            metrics.start()
+            board.onFrameDrawn = metrics::onDraw
+            collecting = true
+        }
+        // Historical MOVE times are also Android uptime. Match before record() rebases them.
+        val matched = motion.atTouch(t)
+        metrics.onTouch(t)
+        if (cal != null) {
+            cal.record(t, stick, event, matched)
+            if (event == Contact.UP || event == Contact.CANCEL) stopCollection()
+        } else {
             val started = board.drive.started
-            board.drive.record(t, stick, event)
+            board.drive.record(t, stick, event, matched)
             if (!started && board.drive.started) refreshControls()
         }
         schedule()
+    }
+
+    private fun stopCollection() {
+        if (!collecting) return
+        collecting = false
+        board.onFrameDrawn = null
+        val source = when {
+            board.calibration != null -> "Calibration · last contact"
+            mode == SteeringMode.RAW -> "Raw drive"
+            else -> "${mode.label} drive · $level%"
+        }
+        lastReport = "$source\n${metrics.report()}\n${motion.report()}"
+        metrics.stop()
+        motion.stop()
+    }
+
+    private fun showReport() {
+        val message = buildString {
+            appendLine(if (fastRefresh) "Requested: highest refresh rate" else "Requested: closest to 60 Hz")
+            appendLine("Steering uses touch only. Motion is for diagnostics.")
+            retry?.let { appendLine("\n$it") }
+            val quality = profile?.quality
+            if (quality == null) {
+                appendLine("\nRaw and One Euro available. Calibrate for Personalized.")
+            } else {
+                appendLine(if (retry != null) "\nEarlier calibration kept for this session." else "\nSession profile")
+                appendLine("Usable windows: ${quality.holds} hold, ${quality.turns} sweep")
+                appendLine(String.format(Locale.US, "Jitter %.3f, deflection %.3f stick radii",
+                    quality.jitter, quality.deflection))
+            }
+            appendLine()
+            append(lastReport ?: "Drive or calibrate to collect device measurements.")
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Device report")
+            .setMessage(message)
+            .setPositiveButton("Close", null)
+            .setNeutralButton(if (fastRefresh) "Use 60 Hz" else "Use highest") { _, _ ->
+                fastRefresh = !fastRefresh
+                metrics.requestRefresh(fastRefresh)
+            }
+        if (profile != null) {
+            dialog.setNegativeButton("Delete profile") { _, _ ->
+                profile = null
+                mode = SteeringMode.RAW
+                retry = null
+                lastReport = null
+                level = 100
+                slider.progress = level
+                resetDrive()
+            }
+        }
+        reportDialog = dialog.show().apply { setOnDismissListener { reportDialog = null } }
     }
 
     private val frame = Runnable {
@@ -272,18 +443,12 @@ class MainActivity : Activity() {
         val comparison = board.replay
         board.held = pad.held
         when {
+            fitting != null -> return
             cal != null -> {
                 val ms = cal.progress(now)
                 board.elapsed = ms
                 if (ms == Calibration.TOTAL_MS) {
-                    pad.cancel()
-                    val valid = cal.hasCoverage()
-                    if (valid) latestCapture = cal.samples.toList()
-                    resetDrive()
-                    val note = if (valid) "Touch captured. Model training is pending."
-                        else "Incomplete capture. Retry and follow all six prompts."
-                    Toast.makeText(this, note,
-                        Toast.LENGTH_LONG).show()
+                    completeCalibration(cal)
                     return
                 }
                 pad.target = Calibration.cueAt(ms).target(ms % Calibration.PHASE_MS)
@@ -294,12 +459,12 @@ class MainActivity : Activity() {
             comparison != null -> {
                 comparison.seekForward(now - replayStart)
                 board.elapsed = comparison.positionMs
-                plot.append(board.elapsed, comparison.lanes[0].stick, comparison.lanes[1].stick)
+                plot.append(board.elapsed, comparison.lanes)
                 pad.demo = comparison.lanes.first().stick
                 pad.invalidate()
                 board.ended = comparison.ended
                 if (!board.ended) schedule() else {
-                    plot.showResult(comparison.lanes[0].display, comparison.lanes[1].display)
+                    plot.showResult(comparison.lanes)
                     refreshControls()
                 }
             }
@@ -312,6 +477,7 @@ class MainActivity : Activity() {
                     board.elapsed = run.last?.ms ?: at
                     board.ended = true
                     pad.cancel()
+                    stopCollection()
                     refreshControls()
                 } else schedule()
             }
@@ -321,17 +487,25 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        metrics.requestRefresh(fastRefresh)
         active = true
         schedule()
     }
 
     override fun onPause() {
+        reportDialog?.dismiss()
+        pad.cancel()
+        stopCollection()
         active = false
         board.keepScreenOn = false
         board.removeCallbacks(frame)
         tracing = false
-        pad.cancel()
-        if (board.replay != null || board.drive.started) resetDrive()
+        if (board.replay != null || board.drive.started || fitting != null) resetDrive()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
     }
 }
