@@ -4,7 +4,7 @@ Keep archives, manifests, per-session results and exports outside Git. Run from 
 repository root with Python 3.9+; use a fresh output directory for each phone export.
 
 ```sh
-D=/home/mathew/Downloads/dump/steadyplay-data
+D="$HOME/Downloads/dump/steadyplay-data"
 export LC_ALL=C
 mkdir -p "$D"
 python3 tools/recordings/phone.py "$D/../phone_data.zip" "$D/imu" > "$D/phone-summary.json"
@@ -87,10 +87,9 @@ BY-NC-SA 4.0**. Keep attribution, noncommercial and share-alike requirements
 with these data; exclude from commercial reuse absent separate permission.
 The catalog describes 469 people, 11 tasks, bilateral wrist watches, 100 Hz,
 acceleration in g and rotation in rad/s. Wrist movement is not phone motion.
-The full ZIP timed out. **Partial snapshot:** all 469 observation JSON files
-and 2,747 of 10,318 time series verified, covering 124 complete bilateral task
-sets plus one incomplete set. The remaining 7,571 files were deferred. This is
-manifest order, not a representative cohort. The resumable script targets only movement JSON and
+The full ZIP timed out. The resumable mirror download verified all 469 observation
+JSON files and all 10,318 time series (469 × 11 × 2). This excludes personal and
+questionnaire tables. The resumable script targets only movement JSON and
 time series on PhysioNet's public S3 mirror, checking every SHA-256 before
 saving. Its manifest lists an empty license object. `pads/LICENSE.txt` was
 instead recovered from the official ZIP's first entry and verified against the
@@ -127,7 +126,7 @@ for z in "$D/uci395.zip" "$D/mendeley.zip" "$D/noy/results.zip"; do unzip -tq "$
 sha256sum "$D/uci395.zip" "$D/ET_Activity_Score_data.RData" "$D/noy/results.zip"
 cat "$D"/noy/dot*.csv | sha256sum
 # Requires Python requests. Re-run to resume if the time budget expires.
-python3 tools/recordings/pads.py "$D/pads" --seconds 125
+python3 tools/recordings/pads.py "$D/pads" --seconds 1200
 ```
 
 SHA-256 (concatenations include all headers and use bytewise filename order):

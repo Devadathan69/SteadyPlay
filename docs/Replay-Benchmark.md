@@ -33,3 +33,33 @@ python3 tools/recordings/summarize.py "$D/scores-dev.csv"
 sh gradlew :core:benchmarkTouch -PdataDir="$D" -Psplit=test
 python3 tools/recordings/summarize.py "$D/scores-test.csv"
 ```
+
+## Results · 18 December 2026
+
+Frozen benchmark revision `8dd69b6`. Data: Zhu et al. smartphone drawing **residuals transferred to simulated joystick commands**. See `Touch-Replay-Method.md` for source, physical scale, filtering and repeated segments. A source group is a property of the original drawing study; these are not confirmed tremor events. Neither personal calibration nor a game session was measured on a human here.
+
+All 29 development and 29 held-out captures fitted. The original V1 overreacted to short consistent arcs, giving 0.044131 median hold RMS on development vs 0.021858 for tuned One Euro. V2 reached 0.016014, at the cost of worse development slow RMSE (0.038173 vs 0.035708). Only odd IDs informed changes.
+
+### Held-out simulations (29 even IDs)
+
+| Mode | Hold RMS | Bias | Slow RMSE | Added turn median / p95 ms | Median dock ms |
+|---|---:|---:|---:|---:|---:|
+| Raw | 0.037775 | 0.002043 | 0.034665 | 0 / 0 | 8780 |
+| Tuned One Euro | 0.018048 | 0.001655 | 0.034716 | 8 / 8 | 8800 |
+| Original V1 | 0.036634 | 0.002591 | 0.035869 | 0 / 0 | 8780 |
+| V2 | 0.014233 | 0.001532 | 0.034691 | 0 / 0 | 8775 |
+| V2, shared profile | 0.014272 | 0.001444 | 0.034656 | 0 / 0 | 8775 |
+| V2, classifier disabled | 0.014233 | 0.001528 | 0.034691 | 0 / 0 | 8775 |
+
+- V2 reduced median RMS by 61.1% vs V1 and 21.1% vs tuned One Euro. The latter is a **ratio of medians**, with a 95% paired participant bootstrap interval of **−4.3% to +27.2%** (10,000 draws, seed 20261218). The point estimate beats the 15% goal; the interval includes no improvement. V2 beat One Euro on 22/29 holds by run, lost on seven, and the worst regression was +42.1% RMS. Slow error was lower on 15/29 and higher on 14/29.
+- PD-source drawings (14): RMS 0.019625 → 0.017305, 11.8% lower (interval −25.2% to +28.7%); slow RMSE 0.037256 → 0.038280, **worse**. Control-source drawings (15): RMS 0.013521 → 0.009840, 27.2% lower (interval +2.6% to +27.2%); slow RMSE 0.034067 → 0.034260. Group findings are exploratory and not a comparison of diagnoses.
+- Every mode finished 29/29 and passed 145/145 gates, zero misses, pending gates or non-crossings: a ceiling effect. The turn was an abrupt step inserted at 3125 ms between two 60 Hz grid samples. Zero added delay means the same threshold-crossing event as Raw, **not** zero physical latency. Slow movements remain a concern.
+- Individual profiles improved median RMS only 0.27% vs the shared profile. Against the classifier-disabled control, V2 was better on seven, identical on 13 and worse on nine. The response change helps on these fixtures; incremental value of learned classification and individual fitting is **unproven**. Keep One Euro accessible.
+- Unrelated IMU stress: 171,948 of 172,800 calibration contacts had fresh pairs; zero of 96 unrelated streams qualified for motion fitting. That demonstrates fallback here, not a gain from fusion. Among 14,688 actual recorded **taps**, 14,640 had fresh matches. See `External-Data.md`. Only the PLOS source drives the course scores. The pen, tracking and wrist archives are not pooled with phone input.
+
+SHA-256 of untracked per-run CSVs, generated with JDK 17 on Linux:
+
+```text
+d7473357324aa476c5a1ce244103565d3130256ce6c15e33818e6120eb8033f4  scores-dev.csv
+942abd827ad0db8f21d6afa68206b286f02159bbd4397a24ad7d4cd5e7f9d8b8  scores-test.csv
+```

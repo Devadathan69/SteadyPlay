@@ -7,7 +7,7 @@ These are **simulated joystick sessions**. The perturbations come from real fing
 From the repository root, use Python 3 with NumPy and SciPy. Versions used for verification: Python 3.12.14, NumPy 2.0.2, SciPy 1.18.0.
 
 ```sh
-python3 tools/recordings/touch.py /home/mathew/Downloads/dump/steadyplay-data
+python3 tools/recordings/touch.py "$HOME/Downloads/dump/steadyplay-data"
 ```
 
 The argument is an external data directory. The script downloads the unmodified S2 ZIP once, verifies its SHA-256 on every run and reads it in memory without unpacking it. To run offline, place the same ZIP at `10.1371.journal.pone.0327733.s002.zip` in that directory. A different checksum stops generation. There is no random seed or fitting step.
