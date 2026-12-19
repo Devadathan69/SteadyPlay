@@ -18,6 +18,7 @@ class ComparisonPlot(context: Context) : View(context) {
     private val capacity = (RUN_LIMIT_MS / 4).toInt() + 1
     private val ms = LongArray(capacity)
     private val paths = Array(SteeringMode.entries.size) { Path() }
+    private val markers = Path()
     private val xValues = Array(paths.size) { FloatArray(capacity) }
     private val yValues = Array(paths.size) { FloatArray(capacity) }
     private var count = 0
@@ -27,12 +28,17 @@ class ComparisonPlot(context: Context) : View(context) {
     private val dp = resources.displayMetrics.density
     var overview = false
         private set
+    var turnMarkersMs: List<Int> = emptyList()
+        set(value) {
+            field = value.toList()
+            describePlot()
+            invalidate()
+        }
 
     fun clear() {
         count = 0
         overview = false
-        contentDescription = "Horizontal input during the last two seconds"
-        invalidate()
+        turnMarkersMs = emptyList()
     }
 
     fun append(time: Long, lanes: List<Lane>, showFusion: Boolean) {
@@ -55,9 +61,21 @@ class ComparisonPlot(context: Context) : View(context) {
             "${SteeringMode.entries[i].label}  $time"
         }
         endLabel = String.format(Locale.US, "%.2f s", ms[count - 1] / 1000.0)
-        contentDescription = "Course times. ${labels.joinToString(". ")}. Full horizontal and vertical steering history."
         overview = true
+        describePlot()
         invalidate()
+    }
+
+    private fun describePlot() {
+        contentDescription = if (!overview) "Horizontal input during the last two seconds" else buildString {
+            append("Course times. ${labels.joinToString(". ")}. Full horizontal and vertical steering history.")
+            if (turnMarkersMs.isNotEmpty()) {
+                append(" Dashed lines mark when raw input reached halfway through each detected turn at ")
+                append(turnMarkersMs.take(6).joinToString { String.format(Locale.US, "%.3f seconds", it / 1000.0) })
+                if (turnMarkersMs.size > 6) append(", plus ${turnMarkersMs.size - 6} later turns")
+                append('.')
+            }
+        }
     }
 
     override fun onDraw(c: Canvas) {
@@ -105,6 +123,20 @@ class ComparisonPlot(context: Context) : View(context) {
                 val t = left + (right - left) * i / 4f
                 c.drawLine(t, top, t, bottom, ink)
             }
+            // Use raw event times on both axes. The nearest drawn frame can differ by several ms.
+            // Explicit dash segments also work with hardware acceleration on Android 8.
+            markers.rewind()
+            for (time in turnMarkersMs) {
+                val x = left + (right - left) * (time - from) / span
+                var y = top
+                while (y < bottom) {
+                    markers.moveTo(x, y)
+                    markers.lineTo(x, minOf(y + 3 * dp, bottom))
+                    y += 6 * dp
+                }
+            }
+            ink.color = 0xB3FFBD75.toInt()
+            c.drawPath(markers, ink)
         }
         var index = count - 1
         while (index > 0 && ms[index - 1] >= from) index--

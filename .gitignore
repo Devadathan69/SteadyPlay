@@ -13,3 +13,5 @@ captures/
 *.log
 # Never check in player recordings or calibration data.
 private-traces/
+# Private team video source files.
+/Team Intro/

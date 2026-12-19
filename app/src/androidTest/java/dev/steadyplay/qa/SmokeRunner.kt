@@ -3,6 +3,7 @@ package dev.steadyplay.qa
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.Context
 import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -19,6 +20,11 @@ import dev.steadyplay.ComparisonPlot
 import dev.steadyplay.Joystick
 import dev.steadyplay.MainActivity
 import dev.steadyplay.course.Course
+import dev.steadyplay.course.CourseLayout
+import dev.steadyplay.filter.FitQuality
+import dev.steadyplay.filter.Grip
+import dev.steadyplay.filter.Profile
+import dev.steadyplay.profile.ProfileStore
 import dev.steadyplay.course.RUN_LIMIT_MS
 import dev.steadyplay.input.Calibration
 import dev.steadyplay.input.Contact
@@ -60,7 +66,11 @@ class SmokeRunner : Instrumentation() {
 
     override fun onStart() {
         val error = runCatching {
+            stage = "isolated test settings"
+            check(targetContext.getSharedPreferences("qa-player", Context.MODE_PRIVATE).edit().clear().commit())
+            profileFiles()
             val intent = Intent(targetContext, MainActivity::class.java)
+                .putExtra("dev.steadyplay.qa.ISOLATED", true)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             startActivitySync(intent)
             await { ::board.isInitialized && board.width > 0 && board.height > 0 &&
@@ -68,6 +78,8 @@ class SmokeRunner : Instrumentation() {
             capture("ready")
             pass("launch and layout")
             demo()
+            precisionAndHand()
+            cancelDisplayCheck()
             fingers()
             batchedMove()
             timeout()
@@ -155,12 +167,96 @@ class SmokeRunner : Instrumentation() {
             val graph = views(root).filterIsInstance<ComparisonPlot>().single()
             graph.overview && graph.isShown && !pad.isShown && graph.height > 0
         }
+        await { board.insights?.labelled == true && button("Compare results").isEnabled }
         capture("demo")
         click("Restart")
         await { !board.ended && board.replay?.trace?.simulated == true }
         click("Drive")
         assertReset()
         pass("simulated replay, two 5/5 finishes, restart and return to drive")
+    }
+
+    private fun profileFiles() {
+        stage = "isolated touch profiles"
+        val off = ProfileStore(targetContext, isolated = true)
+        val store = ProfileStore(targetContext, personalDeviceOptIn = true, isolated = true)
+        val profile = Profile(FitQuality(100, 100, .02, .7),
+            List(5) { 0.0 }, List(5) { 1.0 }, List(5) { .1 }, -.5)
+        check(store.delete())
+        try {
+            check(!off.save(profile, Grip.LEFT, 0))
+            check(store.save(profile, Grip.LEFT, 0))
+            check(store.save(profile, Grip.RIGHT, 1))
+            check(off.load(Grip.LEFT, 0) == null)
+            check(store.load(Grip.RIGHT, 0) == null && store.load(Grip.LEFT, 1) == null)
+            check(store.load(Grip.LEFT, 0)?.quality == profile.quality)
+            check(store.delete(Grip.LEFT, 0))
+            check(store.load(Grip.LEFT, 0) == null && store.load(Grip.RIGHT, 1)?.weights == profile.weights)
+        } finally {
+            check(store.delete())
+        }
+        check(store.load(Grip.RIGHT, 1) == null)
+        pass("private profile opt-in, hand and rotation matching, single and all deletion")
+    }
+
+    private fun precisionAndHand() {
+        stage = "hand and course selectors"
+        fun padX(): Int = IntArray(2).also { pad.getLocationInWindow(it) }[0]
+        val left = ui { padX() }
+        click("Left hand")
+        await { padX() > left && button("Right hand").isEnabled }
+        click("Right hand")
+        await { padX() == left }
+        click("Switchback")
+        ui { check(board.drive.lane.layout == CourseLayout.PRECISION) }
+        click("Demo")
+        ui { check(!button("Precision").isEnabled && !button("Left hand").isEnabled) }
+        await(20000) { board.ended && board.insights?.labelled == true }
+        ui {
+            val replay = checkNotNull(board.replay)
+            val insights = checkNotNull(board.insights)
+            check(replay.trace.layout == CourseLayout.PRECISION && replay.trace.durationMs == 9000L)
+            assertFinish(replay.lanes.first().display)
+            check(insights.lanes.size == 2 && insights.turns == 1)
+            check(insights.lanes[1].reductionPct != null && insights.lanes[1].addedDelayMs != null)
+            check(button("Compare results").isEnabled)
+        }
+        capture("precision")
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            click("Compare results")
+            await { !activity.hasWindowFocus() }
+            ui {
+                val sheet = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .single { window -> window.hasWindowFocus() && window !== root.rootView }
+                val buttons = views(sheet).filterIsInstance<Button>().toList()
+                check(buttons.any { it.text == "Copy summary as CSV" })
+                check(buttons.single { it.text == "Done" }.performClick())
+            }
+            await { activity.hasWindowFocus() && board.ended }
+        }
+        click("Drive")
+        click("Precision")
+        assertReset()
+        ui { check(board.drive.lane.layout == CourseLayout.SWITCHBACK) }
+        pass("handedness, Precision tutorial, signed metrics, results dialog and return to Switchback")
+    }
+
+    private fun cancelDisplayCheck() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return
+        stage = "display check cancellation"
+        click("Device")
+        await { !activity.hasWindowFocus() }
+        ui {
+            val sheet = android.view.inspector.WindowInspector.getGlobalWindowViews()
+                .single { it.hasWindowFocus() && it !== root.rootView }
+            val run = views(sheet).filterIsInstance<Button>().single { it.text == "Run 90 s display check" }
+            check(run.performClick())
+        }
+        await { activity.hasWindowFocus() && board.replay != null && board.elapsed > 0L }
+        ui { check(board.keepScreenOn && !pad.isEnabled && !button("Testing").isEnabled) }
+        click("Stop")
+        assertReset()
+        pass("display check starts with simulated input, stops and restores the live controls")
     }
 
     private fun assertFinish(c: Course) {
@@ -330,6 +426,12 @@ class SmokeRunner : Instrumentation() {
             val matched = replay.lanes[if (assisted) 1 else 0]
             check(matched.display.elapsedMs == finishMs) { "Live/replay finish mismatch" }
         }
+        await { board.insights?.labelled == false }
+        ui {
+            val measures = checkNotNull(board.insights)
+            check(measures.turns == 1 && measures.holdMs == 0L)
+            check(measures.lanes.all { it.reductionPct == null && it.matchedTurns == 1 })
+        }
         if (assisted) capture("replay")
         click("Drive")
         assertReset()
@@ -437,6 +539,8 @@ class SmokeRunner : Instrumentation() {
             check(replay.lanes.size == 3 && !board.showFusion)
             check(replay.lanes[0].display.x != replay.lanes[2].display.x)
         }
+        await { board.insights?.lanes?.size == 3 }
+        ui { check(board.insights?.turns == 0) }
         capture("profile-replay")
         click("Drive")
         pass("trained profile survives cancelled retry and drives a distinct third replay lane")

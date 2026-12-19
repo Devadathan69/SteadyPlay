@@ -1,0 +1,20 @@
+apply plugin: 'org.jetbrains.kotlin.jvm'
+kotlin { jvmToolchain(17) }
+def sdk = System.getenv('ANDROID_HOME') ?: System.getenv('ANDROID_SDK_ROOT')
+if (!sdk && rootProject.file('local.properties').exists()) {
+    def p = new Properties()
+    rootProject.file('local.properties').withInputStream { p.load(it) }
+    sdk = p.getProperty('sdk.dir')
+}
+dependencies {
+    compileOnly files("${sdk}/platforms/android-36/android.jar")
+    implementation project(':core')
+}
+tasks.register('unityPlugins', Copy) {
+    dependsOn jar, ':core:jar'
+    from jar
+    from configurations.runtimeClasspath
+    include '*.jar'
+    exclude 'annotations*.jar','kotlin-stdlib*.jar'
+    into rootProject.file('../Unity/Assets/Plugins/Android')
+}

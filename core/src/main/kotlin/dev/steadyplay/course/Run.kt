@@ -6,8 +6,15 @@ import kotlin.math.sin
 
 const val RUN_LIMIT_MS = 30_000L
 
-data class Trace(val samples: List<Sample>, val durationMs: Long, val simulated: Boolean = false) {
+data class Trace(
+    val samples: List<Sample>,
+    val durationMs: Long,
+    val simulated: Boolean = false,
+    val layout: CourseLayout = CourseLayout.SWITCHBACK,
+    val isTutorial: Boolean = false
+) {
     init {
+        require(!isTutorial || simulated) { "Only a scripted tutorial has known steering cues" }
         require(durationMs in 0..RUN_LIMIT_MS)
         var previous = 0L
         for (sample in samples) {
@@ -18,7 +25,8 @@ data class Trace(val samples: List<Sample>, val durationMs: Long, val simulated:
 
     companion object {
         /** Tutorial input only. No fitted profile, comparison claim or hand data. */
-        fun tutorial(): Trace {
+        fun tutorial(layout: CourseLayout = CourseLayout.SWITCHBACK): Trace {
+            if (layout == CourseLayout.PRECISION) return precisionTutorial()
             val samples = mutableListOf<Sample>()
             for (ms in 0L..8200L step 10L) {
                 val t = ms / 1000.0
@@ -27,15 +35,46 @@ data class Trace(val samples: List<Sample>, val durationMs: Long, val simulated:
                 samples.add(Sample(ms, stick, if (ms == 0L) Contact.DOWN else Contact.MOVE))
             }
             samples.add(Sample(8210, Stick.ZERO, Contact.UP))
-            return Trace(samples, 8210L, simulated = true)
+            return Trace(samples, 8210L, simulated = true, layout = layout, isTutorial = true)
+        }
+
+        /** Fixed, open-loop commands. All lanes receive the exact same perturbations.
+         * Nothing observes the rover or a filter's output when generating this trace. */
+        private fun precisionTutorial(): Trace {
+            val layout = CourseLayout.PRECISION
+            val samples = ArrayList<Sample>(901)
+            var start = 0L
+            var x = Course.START_X
+            var y = Course.START_Y
+            fun leg(end: Long, toX: Float, toY: Float) {
+                val range = Course.SPEED * (end - start) / 1000f
+                val dx = (toX - x) / range
+                val dy = (toY - y) / range
+                for (ms in start until end step 10L) {
+                    val t = ms / 1000.0
+                    val jitter = (.12 * sin(2 * PI * 5.0 * t) + .05 * sin(2 * PI * 2.5 * t)).toFloat()
+                    val stick = if (dx == 0f) Stick(jitter, dy) else Stick(dx, dy + jitter)
+                    samples.add(Sample(ms, stick, if (ms == 0L) Contact.DOWN else Contact.MOVE))
+                }
+                x = toX
+                y = toY
+                start = end
+            }
+            leg(3000L, Course.START_X, Course.TURN_Y)
+            leg(4200L, layout.gates[2].x, layout.gates[2].y)
+            leg(6000L, layout.gates[3].x, layout.gates[3].y)
+            leg(7800L, layout.gates[4].x, layout.gates[4].y)
+            leg(9000L, Course.GOAL_X, Course.TURN_Y)
+            samples.add(Sample(start, Stick.ZERO, Contact.UP))
+            return Trace(samples, start, simulated = true, layout = layout, isTutorial = true)
         }
     }
 }
 
 /** A lane consumes samples, never frames. Preview ticks must not commit beyond batched touches. */
-class Lane(private val filter: SteeringFilter) {
-    private val state = Course()
-    val display = Course()
+class Lane(private val filter: SteeringFilter, val layout: CourseLayout = CourseLayout.SWITCHBACK) {
+    private val state = Course(layout)
+    val display = Course(layout)
     private var latest = Stick.ZERO
     var stick = Stick.ZERO
         private set
@@ -78,6 +117,10 @@ class Lane(private val filter: SteeringFilter) {
 
 /** Feed every lane in identical order, including multiple samples with the same time. */
 class Replay(val trace: Trace, val lanes: List<Lane>) {
+    init {
+        require(lanes.all { it.layout == trace.layout }) { "Replay must use the recorded course" }
+    }
+
     private var index = 0
     var positionMs = 0L
         private set
@@ -122,8 +165,9 @@ class Drive(val lane: Lane) {
     fun finish(now: Long): Trace {
         if (!closed) record(now, Stick.ZERO, Contact.CANCEL)
         closed = true
-        return Trace(events.toList(), last?.ms ?: 0L)
+        return Trace(events.toList(), last?.ms ?: 0L, layout = lane.layout)
     }
 
-    fun snapshot(now: Long) = Trace(events.toList(), if (closed) last?.ms ?: 0L else elapsed(now))
+    fun snapshot(now: Long) = Trace(events.toList(), if (closed) last?.ms ?: 0L else elapsed(now),
+        layout = lane.layout)
 }

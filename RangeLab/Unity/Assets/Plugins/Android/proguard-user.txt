@@ -1,0 +1,2 @@
+-keep class dev.steadyplay.range.RangeEngine { public *; }
+-keep class dev.steadyplay.range.CompanionLink { public *; }

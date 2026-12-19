@@ -1,6 +1,8 @@
 # SteadyPlay — Tremor-Adaptive Touch for Mobile Games
 
-**Implementation plan • 17 December 2026 • Open Innovation • iQOO Builders Cup, India**
+**Implementation plan · Updated 18 December 2026 · Open Innovation · iQOO Builders Cup, India**
+
+**v0.3.0 development status.** The [current changes](Release-0.3.0.md) are in the source tree. The [published v0.2.0 Android build](https://github.com/Devadathan69/SteadyPlay/releases/tag/v0.2.0) predates this work. See the [README](../README.md) for build, installation and verification commands. The schedule, acceptance checks and targets below are the team's plan. Completion requires evidence from the selected revision.
 
 **Prototype milestone** 20 December 2026, if shortlisted. The public schedule gives the date. The team lead should check the Reskilll dashboard and organizer email for the exact time, video limit and required link visibility. All work blocks below are internal estimates in IST. Move the freeze earlier if the portal requires it.
 
@@ -12,13 +14,15 @@ The prototype is an offline Android app with one joystick in an original game. I
 
 **The essential demo**
 
-1. Pick the grip, hold the stick and follow the six prompts. The app uses 30 seconds of contact. Lifting pauses calibration.
-2. Show a clear success, touch-only fallback or retry. Let the player disable the assist, choose its strength, reset and recalibrate.
-3. Drive through five gates and reach the dock. The same joystick geometry, speed, simulation and scoring apply to all modes.
-4. Freeze a previously unseen trace. Replay raw, One Euro, personalized touch and personalized touch plus motion. Compare the same moments through linked paths, a magnified signal plot and a score table. If motion was unusable, say so and suppress the comparison.
-5. Open the device report and show measured rates and delay. Give one example where the assist is less useful. End with the game integration API.
+1. Choose the hand, orientation and course. Switchback has a right turn and five gates. Precision narrows the gates and adds two small corrections. Show a scripted **Demo** separately from player input.
+2. Tap **Calibrate** and follow six prompts for 30 seconds of contact. Lifting pauses calibration. A good fit enables Personalized. Show the retry or touch fallback when appropriate. Keep profile saving off on loan devices.
+3. Set the live strength, drive and lift to stop. The mode and strength stay fixed for a scored run. Reset to change the settings. The player can use Raw or tuned One Euro without fitting.
+4. Tap **Replay** to compare the same recorded input at full strength. Show Raw, One Euro and personalized touch when fitted. Include experimental Motion only if it changed a sample. Open **Compare results** to explain wobble, matched turns, gates and incomplete runs. Copy the CSV summary if appropriate.
+5. Show **Device** measurements from a real drive. Distinguish the software event-to-draw estimate from steering delay and physical display response. Give an example of uncertainty or regression. End with the [Android controller and Unity integration preview](SDK.md).
 
-**Current increment.** The repository contains the Kotlin app, touch capture, six prompts, basic coverage checks, steering interfaces, a provisional One Euro baseline, the course and two-lane replay. The current demo is a simulated tutorial. It is excluded from the benchmark. No trained profile, motion fusion, evidence of user benefit or iQOO performance is implied. See the repository README for build and verification steps.
+**Current implementation.** The app fits a touch classifier locally, optionally fits a separate motion model and supports session-only or explicitly saved touch profiles by hand and rotation. Live play and the matching replay use a new response for slow corrections. Player replay estimates hold and turn segments from raw touch. Only the scripted demo has known intent cues in the app. Neither the tutorial nor those estimates count as held-out evaluation.
+
+**Evidence boundary.** The [historical V2 benchmark](Replay-Benchmark.md) used 29 held-out drawing-derived joystick simulations. The ratio of median hold RMS values favored V2 over tuned One Euro by 21.1%. The paired 95% bootstrap interval ranged from −4.3% to +27.2%, seven runs worsened and all modes passed 145/145 gates. Individual fitting and classification added little in that comparison. Use fresh confirmation traces for the current response. Player effort, motion benefit and iQOO performance still require measurement.
 
 ## 2. Equal work split
 
@@ -42,7 +46,7 @@ The estimate is **18 focused hours each**, 54 team hours. The same owner builds,
 | Hans | Device matrix, voluntary effort test, evidence quality review | 3 | Dathan |
 | Hans | Viability slide, package links and check submission receipt with team lead | 2 | Both |
 
-**Ownership boundaries.** Dathan owns the app entry point, board, joystick, shared contracts and course. Joseph owns `core/src/main/kotlin/dev/steadyplay/filter/`, `input/OneEuro.kt` and the profile adapter under `app/.../profile/`. Hans owns `app/.../capture/`, `app/.../performance/` and `core/.../benchmark/`. Keep individual checks in separate Kotlin files; Dathan wires their entry points into `checks/Verify.kt`. Use short branches such as `dathan/course`, `joseph/filter` and `hans/evidence` off the same shared foundation. Coordinate any contract change before editing a teammate's file.
+**Ownership boundaries.** Dathan owns the Android entry point, board, joystick, shared contracts, course and SDK integration. Joseph owns the filter package, One Euro and profile adapter. Hans owns motion capture, device timing and the evaluation tools in `checks/`. Dathan wires the verification entry points. Coordinate contract changes before editing a teammate's file.
 
 ## 3. Build order and checkpoints
 
@@ -57,11 +61,11 @@ The estimate is **18 focused hours each**, 54 team hours. The same owner builds,
 
 **Merge sequence.** First integrate the shared sample types and raw course. Then integrate the touch trainer with `motion = null`, followed by sensor capture and the benchmark runner. Add the fourth lane only when it can be distinguished from the touch lane and its fallback is explicit. Freeze comparison parameters before opening evaluation traces. Preserve a known-good build at each checkpoint.
 
-**First handoffs**
+**Integration handoffs**
 
-- Dathan gives both teammates `Sample`, `SteeringFilter`, `MarkedSample`, `Trace` and `Lane`. Agree once on axes, time origin, resets, and what a missing motion measurement means.
-- Joseph hands Dathan a pure Kotlin `fit(samples)` result with either a versioned profile and quality summary or an actionable retry reason, and `newFilter(profile, useMotion)`. Inference is synchronous and causal. Fitting runs off the UI thread.
-- Hans hands Dathan a lifecycle-aware `MotionSource.start/stop` and `atTouch(uptimeMs): Motion?`, plus `evaluate(trace, labels, factories)` returning a per-mode report. He gives Joseph paired touch and motion examples including a deliberately missing sensor interval.
+- Dathan shares `Sample`, `SteeringFilter`, `MarkedSample`, `Trace`, `CourseLayout` and `Lane`. Preserve the layout with every recording. Use the [SDK preview](SDK.md) for a game that owns its controls.
+- Joseph supplies `fit(samples)`, `newLiveFilter(profile)` and optional `fitMotion(samples)` plus `withMotion(touch, pairedProfile)`. Fit on a worker and run inference synchronously on incoming samples. Keep `newFilter(profile)` frozen for historical V2 comparisons. See the [filter handoff](Touch-Filter-Handoff.md).
+- Hans supplies `MotionSource.start()`, `stop()` and `atTouch(uptimeMs)`, plus device metrics and a reproducible evaluation protocol. Include paired touch and motion examples with a deliberately missing sensor interval. Keep the app's replay estimates separate from externally labelled scores.
 
 ## 4. Implementation specification
 
@@ -76,34 +80,34 @@ Use native Kotlin, Android Views and Canvas, with pure JVM code in `:core`. Targ
 | Ready with profile | Show grip, quality, touch or sensor status, strength and delete/recalibrate actions. | Reopening a compatible profile preserves output. Deletion returns to raw. |
 | Driving | Respect the initiating pointer. Log batched samples, keep strength fixed per scored run, reset on release, cancel or background. | Extra fingers never steal the stick. Returning from Home produces no phantom motion. |
 | Comparing | Freeze input and replay from zero with independent filter instances. Distinguish live, simulated and recorded traces. | Repeating a trace produces the same gates and coordinates at different render cadences. |
-| Results | Show passed, missed, pending, completion, hold RMS and signed turn delay. Mark missing labels as unavailable. | No synthetic result appears as a real participant result. |
+| Results | Show passed, missed, pending, completion, hold RMS, matched turns and signed delay. Label estimated and scripted segments. | Show N/A if there is too little data. Copied summaries retain source and coverage. |
 
 **Joystick contract.** Use `MotionEvent` pointer ID, then look up its current index. Process historical samples oldest first. Compute the displacement relative to the fixed center and divide by radius. Radially cap length at one. Right is positive X, down is positive Y. Sample uptime is converted to nondecreasing milliseconds relative to the run start. Never divide by a duplicate timestamp. Preserve contact boundaries even at identical times. No gain, course knowledge, snapping or target following inside the model.
 
-**Course contract.** A 1000 × 600 board starts at (180, 510), turns at (180, 135) and ends in a dock at (900, 135). Maximum speed is 150 units/s. The rover radius is 12. Clamp to board edges. Each 5 ms tick uses the input present at its start. Advance with the previous stick before applying the next event. A frame may preview the current position without overwriting the input history. Score each gate on its first forward crossing, including the rover radius. A clipped opening is a miss and the run continues. Show pending gates separately so stopping early cannot look like a perfect score. The clean scripted path reaches the dock at 7,020 ms with all five gates passed. A run ends at the dock or 30 s, with a separate data-cap exit.
+**Course contract.** A 1000 × 600 board starts at (180, 510), turns at (180, 135) and ends in a dock at (900, 135). Maximum speed is 150 units/s. The rover radius is 12. Clamp to board edges. Each 5 ms tick uses the input present at its start. Advance with the previous stick before applying the next event. A frame may preview the current position without overwriting the input history. Score each gate on its first forward crossing, including the rover radius. A clipped opening is a miss and the run continues. Show pending gates separately so stopping early cannot look like a perfect score. The clean full-up then right reference reaches the Switchback dock at 7,020 ms with all five gates passed. Precision narrows all openings and shifts gates four and five to Y = 167 and 111 respectively. Every lane uses the recording's layout. A run ends at the dock or 30 s, with a separate data-cap exit.
 
-**Replay UI.** Draw raw in amber and the comparison in lime, with text identifiers. In the full version use a linked 2 × 2 view or a selectable overlay with a four-row table. Plot the last two seconds of X and Y output with identical axes. Draw a vertical marker at the turn threshold. Show real statistics only on externally labelled segments. A generic gameplay trace cannot supply a reliable intent label.
+**Replay UI.** Draw Raw in amber, One Euro in lime, Personalized in cyan and Motion in coral with text labels. Overlay paths and use Raw for map gate symbols. Plot two seconds of horizontal steering during playback, then both axes over the full run. Mark Raw's halfway crossings with dashed lines. The results panel shows each lane's dock time, gate breakdown, wobble and added turn delay. All lanes share the recording's end time. A filtered rover may remain unfinished if the live run docked earlier.
 
 ### B. Calibration and learning • Mathew Joseph
 
-Use the player's usual grip. Calibrate gameplay and evaluation in the same orientation. Store cue and settling state with each sample. Preserve raw timestamps and resolved motion for later replay. A cue describes the requested movement and can be wrong if the player moved early, late or in a different direction.
+Use the player's usual grip. Calibrate gameplay and evaluation in the same orientation. Store cue and settling state with each calibration sample. Keep the marked data in memory for fitting. Preserve run-relative timestamps and resolved motion with each gameplay sample for replay. A cue describes the requested movement and can be wrong if the player moved early, late or in a different direction.
 
 | Contact time | Cue | Training treatment |
 |---|---|---|
-| 0–5 s | Rest at center | Estimate neutral offset and measurement noise. |
+| 0–5 s | Rest at center | Measure variation around the center hold. |
 | 5–10 s | Hold upward | Measure typical steady displacement and jitter. |
 | 10–15 s | Hold right | Repeat for the other axis. |
-| 15–20 s | Hold left | Check directional asymmetry. |
+| 15–20 s | Hold left | Include a second horizontal hold. |
 | 20–25 s | Follow one slow sweep | Keep sustained movement. Exclude dwell near a reversal. |
 | 25–30 s | Follow three faster sweeps | Include sustained changes at higher speed. Exclude ambiguous windows. |
 
-1. Drop windows crossing releases, invalid coordinates, long sampling gaps, the first 500 ms after a phase change and 350 ms after a new contact. Require coverage in both classes and prompt agreement. Start with at least 20 usable windows per class across multiple cues and review this threshold on development traces. Keep a conservative touch-only baseline if valid data is insufficient.
+1. Drop windows crossing releases, invalid coordinates, gaps over 64 ms, the first 500 ms after a phase change and 350 ms after a new contact. Require at least 20 usable windows per class, sufficient coverage of at least two hold cues, both sweeps and prompt agreement. Offer retry and baseline play when measured data is insufficient.
 2. Compute robust hold jitter as median radial distance from each hold's median position. Estimate comfortable deflection from the noncentral holds. Guard zero scale with an epsilon. Preserve identical game gain for every mode.
-3. Start with an 80 ms trailing time window. Compute net displacement, path length per second, straightness (net divided by total path), reversals above the noise floor and short-window radial spread relative to measured jitter. Exclude zero-time divisions. Use only earlier and current samples. A long feature window is a history buffer and should never hold a new event until future samples arrive.
-4. Standardize features on the training data only, clip extremes, add an intercept and fit a small class-balanced L2-regularized logistic regression for deliberate-turn probability. Use a deterministic iteration cap and finite-value checks. Inspect confusion by held-out cue or repeat, not random overlapping windows. Fit a touch-only model first. Fit a second model with motion features only if calibration has adequate synchronized motion.
-5. Map probability to cutoff using a smooth interpolation between a low hold cutoff and high turn cutoff. For an interval dt in seconds use `alpha = 1 - exp(-2π × cutoffHz × dt)` and `output += alpha × (raw - output)`. Blend by strength from 0 to 1. High-confidence turns need a fast path. Evaluate slow intentional corrections separately. Reset on release, new drag, cancellation or invalid state. Verify a stationary thumb converges even when Android stops sending moves.
-6. Tune the One Euro minimum cutoff and speed coefficient on the same development distribution. Publish the parameters and derivative cutoff, plus any quiet-contact rule. Compare a fixed full-strength reference against the two personalized modes. Use the raw lane as the timing anchor. Do not weaken the reference to make the learned filter look better.
-7. Save only versioned model parameters, normalizers, quality indicators and grip metadata in app-private storage on personal test devices. Provide deletion. Avoid raw trace persistence by default. Use session-only synthetic or nonpersonal demonstration data on loan devices. A malformed, incompatible or nonfinite profile must be rejected.
+3. Use an 80 ms trailing window for net displacement, path speed, straightness, reversals above the noise floor and radial spread. Guard zero-time divisions and use only observed samples. Never delay an event to wait for a future sample.
+4. Standardize on the training data, clip extremes and fit a class-balanced L2-regularized logistic regression with an intercept. Review performance by held-out cue or repeat. Fit motion separately using ridge regression on paired settled hold windows when available.
+5. For the current touch response combine turn probability, multiscale drift, a fast path for large steps and an extra 240 ms straight-line check for small sustained corrections. The latter can raise the cutoff floor up to 3.25 Hz. Smooth each axis with `alpha = 1 - exp(-2 * pi * cutoffHz * dtSeconds)` and blend by strength. Reset on release, cancellation and re-grip. Check that quiet holds settle without new move events.
+6. Keep the tuned One Euro reference at minimum cutoff 0.8 Hz, beta 1, derivative cutoff 2 Hz and a 16 ms quiet grace. Evaluate all filters at full strength against the same data. Use Raw as the turn timing anchor.
+7. Save only versioned touch model parameters, normalizers, quality and hand/rotation metadata with explicit permission on a personal device. Provide current-slot deletion and global opt-out with erasure. Reject malformed, incompatible or nonfinite profiles. Keep recordings, sensor readings and motion coefficients in memory.
 
 **Model gate.** A clean drag, slow deliberate change, jitter-only hold, center rest, fast reversal, missing motion and release must each have a regression test. A classifier that simply smooths everything fails this gate even if wobble improves.
 
@@ -113,18 +117,22 @@ Use the player's usual grip. Calibrate gameplay and evaluation in the same orien
 
 1. Register gyroscope and accelerometer listeners only during active capture or play. Request an initial 100 Hz with zero batching latency, record the real rate and use bounded queues. Keep all filtering functional when a sensor is absent. Stop listeners in pause and after use.
 2. Android touch event uptime and sensor elapsed realtime have different origins across sleep. At session start and after resume compute the offset between `elapsedRealtimeNanos()` and uptime converted to ns. Map each touch into sensor time before subtracting the run origin. Keep the latest available reading per sensor at or before that touch. Reject future events. Begin with a 30 ms maximum age and record the older reading's age. Test offset drift and gaps.
-3. Remap axes for both landscape rotations. Raw acceleration includes gravity. Estimate and remove slow gravity before using energy features. Compute rotational RMS, acceleration residual RMS and causal co-movement with touch residuals over the same window. Resample onto a shared time grid for correlation. Suppress the correlation for near-zero variance. A braced phone, stale samples or unreliable readings must select the touch path.
-4. Save the resolved causal feature inputs or their availability mask with each sample for replay. Report sensor coverage and fallback fraction. A missing sensor is unknown, not a zero measurement. Compare the same trace with motion explicitly masked to isolate its contribution.
+3. Remap axes for each display rotation. Acceleration includes gravity. Use settled 400 ms windows and check whether the six sensor axes predict touch residuals across held-out hold cues. Keep touch running continuously. Missing, stale or unreliable pairs must use the touch fallback. Never interpret a missing reading as measured zero.
+4. Attach the resolved motion or null to each recorded sample in memory. Report pairing coverage separately from the fraction of samples corrected by Motion. Compare the two personal lanes on the same trace when corrections occur. Record a lack of motion evidence when the extra lane is suppressed.
 
-**Run manifest.** Include schema version, code revision, course version, source category, seed or anonymous trace ID, label file, split, monotonic time units, grip, orientation, measured touch/sensor cadence, filter settings, profile version, requested/observed display rate, device and OS. Keep labels outside `Sample` so inference cannot access the answer key. A compact JSONL export plus one CSV summary per mode is sufficient. Use synthetic fixtures in Git. Do not include identifiable records or private profiles in submissions.
+**Evaluation records.** The app can copy the per-lane summary as CSV and the device report as text. For formal tests also record the code revision, course, source, seed or anonymous trace ID, external labels, split, timing units, grip, orientation, profile version, live settings, measured cadence, requested and observed display rate, device and OS. Keep labels outside `Sample`. Use synthetic fixtures in Git and exclude private profiles or identifiable records from submissions.
 
-**Frame testing.** Query supported modes at the same resolution. Request 60 Hz and the highest available rate. Verify the actual display mode during every run. The iQOO 16's 165 Hz rating depends on app support and conditions. If unstable, step down and report the highest measured stable setting. Log unique drawn frames, frame-time percentiles, missed deadlines and dropped metric callbacks using frame callbacks plus window metrics. Tag each touch with a sequence number, propagate it into the first draw that used it, and record event-to-draw time on one clock. Label this a software proxy. Actual touch-to-photon delay requires independent presentation or optical measurement.
+**Frame testing.** Use **Device** to request the same-resolution mode closest to 60 Hz and the highest available mode. Check the observed display rate during each run. If the top setting is unstable, try the intermediate rates offered for the session. Report only the rates tested. No iQOO refresh rate is assumed.
 
-Run a 30 s warm-up and three 60 s measured loops per setting in alternating order, with consistent brightness, power mode and thermal conditions. Disable recording during timed tests. Proposed stability criterion is at least 95% of requested FPS with p95 frame interval below 1.5 frame periods in every loop. Extend to a 10-minute soak for finalists. Report touch cadence, display Hz and app FPS separately.
+From the ready screen, reopen **Device** and tap **Run 90 s display check**. A fixed two-lane Switchback replay warms up for 30 s and measures drawing for 60 s. Use **Copy display check** for each run. Repeat three times per setting in alternating order, keeping brightness, power and thermal conditions comparable. Disable recording during timed checks. Target at least 95% of requested FPS with p95 frame interval below 1.5 frame periods in every run. Record insufficient frame coverage explicitly. Plan a separate 10-minute thermal soak for finalists.
+
+Use live drives for sensor coverage, touch rate, inference and event-to-draw timing. Copy each **Device** report before the next drive. Keep display Hz, drawn FPS, missed deadlines or estimates and callback losses separate. Event-to-draw is a software proxy. Physical touch-to-photon delay needs a separate optical measurement.
 
 ## 5. Fair evaluation and release decision
 
 ### Dataset and protocol
+
+The [synthetic matrix checks](../checks/MatrixChecks.kt) exercise both courses with paired, unrelated, braced and missing motion. Their scripted cases are regression fixtures. Keep them separate from the archived V2 figures and the following prospective evaluation protocol. Free-play summaries are exploratory. The app reports matched crossings separately. Its 1 ms analysis grid cannot improve the phone's input accuracy.
 
 - Make a clean intended stick trajectory with a known hold, slow correction, sharp turn and release. Generate deterministic perturbations of varied amplitude, direction, oscillation frequency, phase, drift, irregular sampling and occasional missing samples. Include no-jitter controls, correlated phone motion, unrelated phone motion and braced-phone cases. Label all such data as simulated.
 - Use separate episodes for calibration, development and final evaluation. Suggested seed sets are 1–10, 101–110 and 201–230. For the evaluation set run each seed under all four motion conditions. Keep a manifest of the full matrix and any failed runs. Do not reuse the tutorial or rename a development run as held out.
@@ -134,13 +142,13 @@ Run a 30 s warm-up and three 60 s measured loops per setting in alternating orde
 | Measure | Definition and reporting |
 |---|---|
 | Hold wobble | For each labelled stable hold, sample output on the same time grid. Compute the square root of mean squared 2D distance from that hold's output mean. Report in stick-radius units. Also report mean offset from the intended vector so a stable wrong direction is visible. |
-| Turn response | Project the output change onto the intended turn axis. Find the first time it reaches 50% of the known change and remains there for 20 ms. Use the same criterion for raw. Pair by turn and subtract raw crossing time. Report signed median and p95 in ms, count non-crossings and list time resolution. Use event or interpolated output times, not the course's 5 ms score clock. |
+| Turn response | Project the output change onto the intended turn axis. Find the first time it reaches 50% of the known change and remains there for 20 ms. Use the same criterion for raw. Pair by turn and subtract raw crossing time. Report signed median and p95 in ms, count non-crossings and list time resolution. Use event or interpolated output times. The course's 5 ms score clock is too coarse. |
 | Course result | Report passed, missed and pending gates out of five, completion fraction and time among finishers. Count a timeout as incomplete. Include all seeds. |
 | Motion gain | Compare touch plus motion directly against touch only, stratified by grip and sensor availability. Show the matched delay, wobble difference and missed-gate totals. |
 | Runtime | Event-to-first-draw median/p95, inference p95, actual FPS, sensor and touch rates, jank and thermal drift. Keep this separate from algorithmic turn delay. |
 | Effort | With consent, collect a 1–7 effort rating, 1–7 responsiveness rating, mode preference and one open observation. Report sample count and paired differences. |
 
-**Proposed engineering targets, not results**
+**Proposed engineering targets**
 
 - Raw at zero strength matches the input exactly. No motion survives a release. A frozen trace must reproduce positions and scores across rendering rates.
 - Aim for at least 15% lower median hold RMS than tuned One Euro, with no increase in missed gates, no reduction in completion and fewer misses on sufficiently challenging traces. If both modes clear all gates, report a ceiling effect. Keep the geometry fixed for that test set.
@@ -160,7 +168,9 @@ Run a 30 s warm-up and three 60 s measured loops per setting in alternating orde
 | No high-refresh mode or slow device | Hans reports measured rates. Dathan simplifies drawing while keeping inputs and physics unchanged. |
 | Deadline pressure | Keep a real calibrated touch filter, fair baseline, one replay and verified numbers. Cut cosmetic extras first. If motion cannot be verified, explicitly label it pending. |
 
-**Device matrix.** Start on the available Android development phone, for example the Xiaomi 15, then repeat on a second phone with another refresh mode. Test both landscape orientations, narrow displays, cutouts, 1.3× font size, background/return, a second finger, repeated fast resets, stationary holds, interrupted calibration, disabled sensors and airplane mode. At the final, rerun the matrix on the supplied device. Never relabel development-phone numbers as iQOO results.
+**Build and device checks.** Follow the [README verification instructions](../README.md#verification). Use the debug app and matching test APK. The v0.3.0 instrumentation must isolate QA preferences and profiles across activity recreation, leaving player settings and files untouched. Confirm the success marker and retain failure stages. Older Xiaomi and emulator checks cover previous builds.
+
+Start on the available Android phone, then repeat on a second phone with another refresh mode. Test both landscape orientations, both hands, both layouts, narrow displays, cutouts, 1.3x font size, background/return, a second finger, repeated fast resets, stationary holds, interrupted calibration, disabled sensors and airplane mode. On a personal test device, verify opt-in restore, mismatched slots, deletion and erasure using disposable profiles. At the final, repeat the relevant matrix on the supplied device with saving disabled. Keep development-phone numbers labelled with their actual hardware.
 
 **Round 2 evidence map**
 

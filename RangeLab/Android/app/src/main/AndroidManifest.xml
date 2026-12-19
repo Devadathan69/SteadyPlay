@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+    <permission android:name="dev.steadyplay.companion.permission.CONTROL_RANGE"
+        android:protectionLevel="signature" />
+    <queries>
+        <package android:name="dev.steadyplay.rangelab" />
+    </queries>
+    <application android:theme="@style/Theme.SteadyPlay" android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/data_rules"
+        android:label="SteadyPlay Companion" android:icon="@drawable/companion" android:supportsRtl="true">
+        <activity android:name="dev.steadyplay.companion.CompanionActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <activity android:name="dev.steadyplay.MainActivity" android:exported="false" android:label="SteadyPlay Rover"/>
+        <service android:name="dev.steadyplay.companion.RangeService"
+            android:permission="dev.steadyplay.companion.permission.CONTROL_RANGE"
+            android:exported="true" />
+    </application>
+</manifest>

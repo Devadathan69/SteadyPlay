@@ -18,16 +18,20 @@ import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 
 /**
- * One touch profile per installation. Call off the UI thread. Enable reads/writes only
+ * One private touch profile per grip and display rotation. Call off the UI thread. Enable reads/writes only
  * after explicit opt-in on a personal device; leave disabled on loan devices. Pass
  * display.rotation at calibration and again at play time (including reverse landscape).
  */
-class ProfileStore(context: Context, private val personalDeviceOptIn: Boolean = false) {
+class ProfileStore(
+    context: Context,
+    private val personalDeviceOptIn: Boolean = false,
+    private val isolated: Boolean = false
+) {
     private val app = context.applicationContext
 
     fun load(grip: Grip, rotation: Int): Profile? {
         if (!personalDeviceOptIn) return null
-        return access(null) { file, _ ->
+        return access(grip, rotation, null) { file, _ ->
             if (!Files.isRegularFile(file, NOFOLLOW_LINKS)) return@access null
             val bytes = ByteArray(ProfileCodec.SIZE)
             DataInputStream(Files.newInputStream(file)).use {
@@ -41,7 +45,7 @@ class ProfileStore(context: Context, private val personalDeviceOptIn: Boolean = 
     fun save(profile: Profile, grip: Grip, rotation: Int): Boolean {
         if (!personalDeviceOptIn) return false
         val bytes = ProfileCodec.encode(StoredProfile(profile, grip, rotation)) ?: return false
-        return access(false) { file, pending ->
+        return access(grip, rotation, false) { file, pending ->
             Files.deleteIfExists(pending) // Interrupted previous write.
             try {
                 FileChannel.open(pending, CREATE_NEW, WRITE).use { channel ->
@@ -59,16 +63,27 @@ class ProfileStore(context: Context, private val personalDeviceOptIn: Boolean = 
     }
 
     /** Idempotent and available even after consent has been withdrawn. */
-    fun delete(): Boolean = access(false) { file, pending ->
+    fun delete(grip: Grip, rotation: Int): Boolean = access(grip, rotation, false) { file, pending ->
         Files.deleteIfExists(file)
         Files.deleteIfExists(pending)
         true
     }
 
-    private inline fun <T> access(failure: T, action: (Path, Path) -> T): T = synchronized(lock) {
+    fun delete(): Boolean {
+        var ok = true
+        for (grip in Grip.entries) for (rotation in 0..3) {
+            if (!delete(grip, rotation)) ok = false
+        }
+        return ok
+    }
+
+    private inline fun <T> access(grip: Grip, rotation: Int, failure: T, action: (Path, Path) -> T): T = synchronized(lock) {
+        if (rotation !in 0..3) return failure
         try {
             val dir = app.noBackupFilesDir?.toPath() ?: return failure
-            action(dir.resolve("touch.profile"), dir.resolve("touch.profile.new"))
+            val prefix = if (isolated) "qa-" else ""
+            val slot = "${prefix}touch-${grip.name}-$rotation.profile"
+            action(dir.resolve(slot), dir.resolve("$slot.new"))
         } catch (_: IOException) {
             failure
         } catch (_: SecurityException) {

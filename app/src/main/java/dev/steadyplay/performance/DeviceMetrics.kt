@@ -28,15 +28,26 @@ class DeviceMetrics(private val activity: Activity) {
     private fun display(): Display? = if (Build.VERSION.SDK_INT >= 30) activity.display
         else activity.windowManager.defaultDisplay
 
+    fun rates(): List<Float> {
+        val display = display() ?: return emptyList()
+        val current = display.mode
+        return display.supportedModes.filter {
+            it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
+        }.map { it.refreshRate }.distinctBy { Math.round(it) }.sorted()
+    }
+
     /** Window preference only. The system may choose a different mode or change it during a run. */
-    fun requestRefresh(fast: Boolean) {
+    fun requestRefresh(fast: Boolean, preferred: Float? = null) {
         val display = display() ?: return
         val current = display.mode
         val modes = display.supportedModes.filter {
             it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight
         }
-        val mode = if (fast) modes.maxByOrNull { it.refreshRate }
-            else modes.minByOrNull { abs(it.refreshRate - 60f) }
+        val mode = when {
+            preferred != null -> modes.minByOrNull { abs(it.refreshRate - preferred) }
+            fast -> modes.maxByOrNull { it.refreshRate }
+            else -> modes.minByOrNull { abs(it.refreshRate - 60f) }
+        }
         if (mode == null) return
         window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId }
         requested = mode.refreshRate
@@ -106,5 +117,5 @@ class DeviceMetrics(private val activity: Activity) {
         if (active) run?.inference(nanos)
     }
 
-    fun report(): String = run?.report() ?: "No run measured"
+    fun report(displayOnly: Boolean = false): String = run?.report(displayOnly) ?: "No run measured"
 }

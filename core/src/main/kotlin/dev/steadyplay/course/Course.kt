@@ -8,12 +8,25 @@ data class Gate(val x: Float, val y: Float, val halfWidth: Float, val vertical: 
 
 enum class GateStatus { PENDING, PASSED, MISSED }
 
+/** Switchback is also the frozen benchmark layout. Precision scores the same
+ * five planes, with smaller openings and two deliberate course corrections. */
+enum class CourseLayout(val label: String, val gates: List<Gate>) {
+    SWITCHBACK("Switchback", Course.gates),
+    PRECISION("Precision", listOf(
+        Gate(Course.START_X, 385f, 38f, vertical = false),
+        Gate(Course.START_X, 245f, 24f, vertical = false),
+        Gate(325f, Course.TURN_Y, 33f, vertical = true),
+        Gate(545f, 167f, 25f, vertical = true),
+        Gate(765f, 111f, 24f, vertical = true)
+    ))
+}
+
 /**
  * A single run on a 1000 x 600 board. Positive X points right, positive Y down.
  * The renderer can rescale this board without changing the dynamics or scores.
  * Keep each replay lane in a separate instance.
  */
-class Course {
+class Course(val layout: CourseLayout = CourseLayout.SWITCHBACK) {
     companion object {
         const val WIDTH = 1000f
         const val HEIGHT = 600f
@@ -38,7 +51,7 @@ class Course {
     private var py = START_Y.toDouble()
     val x: Float get() = px.toFloat()
     val y: Float get() = py.toFloat()
-    private val results = Array(gates.size) { GateStatus.PENDING }
+    private val results = Array(layout.gates.size) { GateStatus.PENDING }
     fun status(index: Int): GateStatus = results[index]
 
     var passed = 0
@@ -57,6 +70,7 @@ class Course {
 
     /** Snapshot only the fixed-size simulation state for a speculative render. */
     internal fun copyInto(other: Course) {
+        require(layout == other.layout) { "Cannot copy between different courses" }
         other.px = px
         other.py = py
         other.passed = passed
@@ -118,6 +132,7 @@ class Course {
         val nx = (px + stepX).coerceIn(ROVER_RADIUS.toDouble(), (WIDTH - ROVER_RADIUS).toDouble())
         val ny = (py + stepY).coerceIn(ROVER_RADIUS.toDouble(), (HEIGHT - ROVER_RADIUS).toDouble())
         if (nx == px && ny == py) return false
+        val gates = layout.gates
         for (index in gates.indices) {
             if (results[index] != GateStatus.PENDING) continue
             val gate = gates[index]

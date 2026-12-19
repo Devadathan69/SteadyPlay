@@ -1,33 +1,46 @@
-# Touch filter integration (profile v1)
+# Touch filter integration
 
-The V2 steering response uses the V1 touch profile format. See `Replay-Benchmark.md` for frozen development settings and held-out simulation results. Experimental motion coefficients are session-only.
+**v0.3.0 development · 18 December 2026.** The current live response and the historical V2 benchmark share the V1 touch profile format. The app, replay and [SDK preview](SDK.md) use `newLiveFilter(profile)`. Keep `newFilter(profile)` for reproducing the [frozen V2 simulations](Replay-Benchmark.md). The published v0.2.0 APK predates these [development changes](Release-0.3.0.md).
 
-## Dathan: calibration and play
+## Calibration and live play
 
-1. After `pad.cancel()` and `cal.hasCoverage()`, snapshot `cal.samples.toList()` on the UI thread. Pass the snapshot to `dev.steadyplay.filter.fit` on a worker. Drop the result if the activity or calibration attempt changed in the meantime.
-2. `FitResult.Retry.reason` is for the player. Keep the previous profile; if none exists, offer Raw and One Euro. A valid 30-second capture can have too few **measured** hold windows for a model. Do not insert fake Android MOVE events.
-3. On `FitResult.Success`, use `result.profile` and its `quality` (usable hold and movement window counts, jitter and comfortable deflection in stick radii). Keep the profile in memory unless the player opts into saving on a personal device. Discard the raw calibration snapshot after fitting.
-4. Use `Lane(Blend(newFilter(profile), level / 100f))` for a new live run. Freeze the strength and profile for that run. For comparison, construct independent `Lane(Raw())`, `Lane(OneEuro())`, and `Lane(newFilter(profile))` instances. Use full strength on replay. Keep a reference to the **run's** profile so later recalibration cannot silently alter a replay.
-5. A touch profile alone has no sensor coefficients: `newFilter(profile, useMotion = true)` returns touch fallback. To fit experimental motion call `fitMotion(samples)` separately. It uses six-axis ridge regression on 400 ms settled windows and checks generalization across hold cues. If a motion profile qualifies, use `withMotion(newFilter(profile), pairedProfile)` inside `Blend`. Runtime corrections require synchronized, reliable evidence. The UI suppresses the fourth result unless at least one sample changed. A null motion fit is normal on a braced phone.
-6. `holdPeak(samples)` estimates a repeatable 3–12 Hz component in the calibration holds when at least three cues agree. It is displayed as a diagnostic and does not change the steering response. Repetition in a simulation can itself introduce a peak.
+1. Feed the initiating pointer's historical and current events in timestamp order. Use normalized stick radii with right and down positive. Call `motion.atTouch(uptimeMs)` before changing the time origin. Calibration excludes lift gaps. Live runs keep them.
+2. On completion, cancel the active contact and check `cal.hasCoverage()`. Snapshot `cal.samples.toList()` on the UI thread. Run `fit(samples)` on a worker. Drop late results when the activity or calibration attempt changes.
+3. On `FitResult.Retry`, show the reason and keep the prior compatible profile. Raw and One Euro remain available. A quiet finger can meet the time requirement and still produce too few measured windows. Never fabricate Android MOVE events.
+4. On `FitResult.Success`, take `result.profile` and its `quality`. The summary counts usable hold and sweep windows and reports jitter and comfortable deflection in stick radii. Discard the calibration snapshot after fitting. Freeze the active profile, course and strength for each drive.
+5. Use `Lane(Blend(newLiveFilter(profile), level / 100f), layout)` for personalized play. Strength ranges from 0 to 100. Zero bypasses smoothing. Each lift, cancellation or new contact resets filter history. Project quiet holds without advancing real event history.
 
-### Optional storage
+### Optional sensor assistance
 
-On a personal phone, instantiate `dev.steadyplay.profile.ProfileStore(context, personalDeviceOptIn = true)` after opt-in. On a worker thread call `save(profile, grip, rotation)` and check its Boolean result. There is one app-private slot. `load(grip, rotation)` returns null if the profile is absent, invalid, or incompatible with that grip and display rotation. Use `Grip.LEFT`, `Grip.RIGHT` or `Grip.TWO_HANDED` and Android's `Surface.ROTATION_*` values. `delete()` is available even without opt-in; clear the in-memory profile and return to Raw as well. Storage is disabled by default.
+Run `fitMotion(samples)` separately on the same snapshot. It fits six-axis ridge regression on settled 400 ms windows and checks generalization across hold cues. If it qualifies, use `withMotion(newLiveFilter(profile), pairedProfile)` inside `Blend`. The warm touch path remains available when readings are absent, stale or unreliable. A null fit is normal on a braced phone. Only show a fourth replay result if motion actually changes a sample.
 
-## Hans: comparisons
+`holdPeak(samples)` estimates a repeatable 3–12 Hz component when at least three hold cues agree. This diagnostic does not change steering. Repetition in simulations can itself introduce a peak.
 
-Give every filter the same fixed-duration episode with external intent labels. A trace cut at the live player's dock time can truncate another lane. Compare the 50% sustained turn crossing against raw, not the time difference at the dock. Include slow corrections and a sharp turn after an event gap. Freeze the reference and touch settings on development data before scoring evaluation traces.
+### Storage and consent
 
-The original response (`originalFilter`) uses a 1.6–48 Hz cutoff with a smooth transition from probability 0.25 to 0.85. A single step exceeding the larger of six times the jitter and 18% of comfortable deflection (bounded to 0.10–0.50 radii) uses the fast cutoff immediately. V2 adds multiscale drift confirmation and adjusts the original 16 ms quiet grace to measured event intervals, bounded to 4–20 ms. Projection reaches the last measured position by 770 ms.
+`PlayerSettings` keeps hand, course and refresh preferences separately from profile consent. Touch profile saving is off by default. Enable it only after explicit consent on a personal device. `ProfileStore` maintains a private slot per grip and Android display rotation, including reverse landscape. The app selects `Grip.LEFT` or `Grip.RIGHT`. Invalid or mismatched profiles are ignored.
 
-Training gives holds and sweeps equal total weight for both normalization and logistic loss. Features are clipped at ±4 standard deviations. The deterministic fit uses 480 full-batch updates, L2 = 0.001 and an unpenalized intercept.
+Serialize disk work off the UI thread. Do not activate a late load after a hand change or once driving or calibration begins. A save failure leaves the session profile usable. Offer deletion of the current slot and a global opt-out with erasure. Clear session state on a slot change or deletion. Raw samples and motion coefficients remain in memory. A restored touch profile needs a new calibration for Motion. The debug runner sets `dev.steadyplay.qa.ISOLATED`, which selects `qa-player` preferences and `qa-` profile filenames across activity recreation. The runner never uses real player preferences.
 
-Hand check: move right by 0.005 stick radii every 10 ms. Over 80 ms, net displacement is 0.04, path speed is 0.5 radii/s and straightness is 1. For a test profile with net mean 0.02, scale 0.01, weight 2 and all other coefficients zero, the logit is 4 and turn probability is 0.982. Changing the mean to 0.06 gives −4 and 0.018. `FilterChecks` verifies that the same drag follows the fast and slow responses respectively.
+## Replay and evaluation
+
+Create independent `Lane(Raw(), trace.layout)`, `Lane(OneEuro(), trace.layout)` and, when fitted, `Lane(newLiveFilter(profile), trace.layout)` instances. Add Motion under the conditions above. Replay uses full strength and a shared end time. A recording stopped at live arrival can truncate another lane. Report missed and pending gates separately.
+
+Run `ReplayInsights.analyze(trace, filters, courses)` off the UI thread using fresh filters in the same order as the visible lanes, Raw first. Use the corresponding final course states. Wobble is duration-weighted RMS around each hold's own mean. Signed delay measures the first halfway crossing sustained for 20 ms against Raw. The 1 ms signal grid describes analysis resolution. Actual input precision depends on device sampling. Unmatched crossings remain missing.
+
+Only the exact scripted tutorial has known cues in the app. Free-play comparisons estimate holds and turns from Raw once for all lanes. Record coverage and matched counts with every estimate. For formal evaluation, use separate fixed-duration episodes with external intent labels. Include small sustained corrections and a sharp turn after an event gap. Freeze parameters on development data and use new confirmation data for the live response.
+
+## Model reference
+
+The class-balanced logistic fit uses 80 ms windows, clips features at ±4 standard deviations and runs 480 full-batch updates with L2 = 0.001 and an unpenalized intercept. Holds and sweeps have equal weight in normalization and loss.
+
+The original response (`originalFilter`) interpolates from 1.6 to 48 Hz across probabilities 0.25–0.85. V2 adds multiscale drift confirmation and adapts quiet grace to measured intervals bounded to 4–20 ms. Large steps take the fast path. Projection reaches the last measured position by 770 ms. The live response additionally fits a time-weighted line over 240 ms. A small sustained, nearly straight correction can raise the cutoff floor up to 3.25 Hz. This rule can miss noisy corrections or follow very slow involuntary drift. Historical V2 results do not evaluate it.
+
+For a hand check, move right by 0.005 stick radii every 10 ms. Over 80 ms, net displacement is 0.04, path speed is 0.5 radii/s and straightness is 1. For a test profile with net mean 0.02, scale 0.01, weight 2 and all other coefficients zero, the logit is 4 and turn probability is 0.982. Changing the mean to 0.06 gives −4 and 0.018. `FilterChecks` verifies the fast and slow responses on the frozen V2 path.
 
 ## Checks
 
-`sh gradlew :core:check` runs the shared and model suites, including motion regression tests and known-answer benchmark checks. Alternatively use a Kotlin 2.2+ CLI and JDK 17 from the repository root:
+Run `sh gradlew :core:check` or `.\gradlew.bat :core:check` for the shared and model suites, including motion regression, slow corrections, replay analysis, the SDK adapter and known-answer benchmark checks. See the [README](../README.md) for manual and Android smoke checks. Alternatively use Kotlin 2.2+ and JDK 17 from the repository root.
 
 ```sh
 kotlinc core/src/main/kotlin checks -jvm-target 17 -include-runtime -d /tmp/steadyplay-checks.jar

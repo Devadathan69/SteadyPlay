@@ -15,15 +15,21 @@ fun fit(samples: List<MarkedSample>): FitResult = when (val data = trainingSet(s
 /** Each live run and each replay lane needs its own history. V1 profiles are touch only. */
 fun newFilter(profile: Profile, useMotion: Boolean = false) = PersonalizedFilter(profile, useMotion)
 
+/** New player-facing response. Keep newFilter() as the frozen V2 benchmark. */
+fun newLiveFilter(profile: Profile): SteeringFilter =
+    PersonalizedFilter(profile, motionFallback = false, followCorrections = true)
+
 /** Frozen original response for reproducible paired comparison. */
 fun originalFilter(profile: Profile) = PersonalizedFilter(profile, false, legacy = true)
 
 class PersonalizedFilter internal constructor(
     private val profile: Profile,
     val motionFallback: Boolean,
-    private val legacy: Boolean = false
+    private val legacy: Boolean = false,
+    followCorrections: Boolean = false
 ) : SteeringFilter {
     private val window = TouchWindow(profile.quality.jitter)
+    private val slowStroke = if (followCorrections) SlowStroke(profile.quality.jitter) else null
     private var previous: Sample? = null
     private var output = Stick.ZERO
     private var cutoff = HOLD_HZ
@@ -46,6 +52,7 @@ class PersonalizedFilter internal constructor(
         baseline = Stick.ZERO
         activity = Stick.ZERO
         window.reset()
+        slowStroke?.reset()
     }
 
     override fun apply(input: Sample): Stick {
@@ -57,6 +64,7 @@ class PersonalizedFilter internal constructor(
         if (last == null || input.contact == Contact.DOWN) {
             reset()
             window.push(input)
+            slowStroke?.observe(input)
             previous = input
             output = input.stick
             trend = output
@@ -67,6 +75,8 @@ class PersonalizedFilter internal constructor(
         val features = window.push(input)
         val dt = input.ms - last.ms
         val delta = hypot(input.stick.x - last.stick.x, input.stick.y - last.stick.y)
+        if (delta >= stepThreshold) slowStroke?.reset()
+        val correctionFloor = slowStroke?.observe(input)
         if (dt == 0L) {
             // Preserve the latest target, but don't integrate a second time.
             if (delta >= stepThreshold) cutoff = TURN_HZ
@@ -105,6 +115,9 @@ class PersonalizedFilter internal constructor(
             val correction = ((hypot(activity.x, activity.y) - .009 - .16 * noise) / .015).coerceIn(0.0, 1.0)
             val fast = delta >= stepThreshold || (features != null && features[0] > maxOf(.18, 5 * noise) && features[2] > .85)
             cutoff = if (fast) TURN_HZ else .74 + correction * 1.65 + confidence * evidence.pow(3) * 23.0
+            // Only increase response to an established slow correction. Keep the
+            // fast path intact and never extrapolate beyond the measured stick.
+            if (correctionFloor != null) cutoff = maxOf(cutoff, correctionFloor)
         }
         output = approach(output, input.stick, activeMs)
         previous = input

@@ -1,0 +1,6 @@
+<resources><style name="RangeTheme" parent="android:style/Theme.Material.NoActionBar.Fullscreen">
+    <item name="android:windowBackground">#080F19</item>
+    <item name="android:colorAccent">#6BE5EE</item>
+    <item name="android:fontFamily">sans-serif</item>
+    <item name="android:windowActionModeOverlay">true</item>
+</style></resources>

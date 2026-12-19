@@ -2,7 +2,10 @@ package dev.steadyplay
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
+import android.hardware.display.DisplayManager
+import dev.steadyplay.profile.PlayerSettings
+import dev.steadyplay.profile.ProfileSlot
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
@@ -74,8 +77,35 @@ class MainActivity : Activity() {
     private lateinit var metrics: DeviceMetrics
     private var collecting = false
     private var fastRefresh = false
+    private var preferredHz: Float? = null
+    private var displayTrial: DisplayTrial? = null
+    private var trialTextSeconds = -1
+    private var lastDisplayCheck: String? = null
     private var lastReport: String? = null
-    private var reportDialog: AlertDialog? = null
+    private var reportDialog: Dialog? = null
+    private lateinit var course: Button
+    private lateinit var hand: Button
+    private lateinit var hint: TextView
+    private lateinit var body: LinearLayout
+    private lateinit var controls: LinearLayout
+    private lateinit var padFrame: FrameLayout
+    private lateinit var preferences: PlayerSettings
+    private var stacked = false
+    private var layout = CourseLayout.SWITCHBACK
+    private var slot: ProfileSlot? = null
+    private var loadGeneration = 0
+    private var analysis: Future<*>? = null
+    private var summary: ReplayInsights? = null
+    private var analysisFailed = false
+    private var savedTouch = false
+    private var loadingProfile = false
+    private val rotations = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (active && currentSlot() != slot) bindSlot()
+        }
+    }
     private var replayStart = 0L
     private var tracing = false
     private var active = false
@@ -91,7 +121,11 @@ class MainActivity : Activity() {
         motion = MotionSource(this)
         metrics = DeviceMetrics(this)
         val compact = resources.configuration.screenWidthDp < 480
-        val stacked = resources.configuration.screenHeightDp > resources.configuration.screenWidthDp
+        val debug = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        preferences = PlayerSettings(this, isolated = debug && intent.getBooleanExtra("dev.steadyplay.qa.ISOLATED", false))
+        stacked = resources.configuration.screenHeightDp > resources.configuration.screenWidthDp
+        fastRefresh = preferences.fast
+        layout = if (preferences.precision) CourseLayout.PRECISION else CourseLayout.SWITCHBACK
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Palette.DARK)
@@ -106,36 +140,64 @@ class MainActivity : Activity() {
             setPadding(px(10), 0, px(10), px(6))
         }
         val toolbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        if (!compact) toolbar.addView(TextView(this).apply {
+        val title = TextView(this).apply {
             text = "SteadyPlay"
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = 20f
+            typeface = Typeface.create("sans-serif-black", Typeface.ITALIC)
+            letterSpacing = -.035f
             setTextColor(Palette.TEXT)
-            gravity = Gravity.CENTER_VERTICAL
             setSingleLine()
-            setAutoSizeTextTypeUniformWithConfiguration(12, 21, 1, 2)
-        }, rowParams(0, 48, 1f))
+            setAutoSizeTextTypeUniformWithConfiguration(12, 23, 1, 2)
+        }
+        course = button("Switchback") {
+            if (board.drive.started || board.calibration != null || board.replay != null) return@button
+            preferences.precision = !preferences.precision
+            layout = if (preferences.precision) CourseLayout.PRECISION else CourseLayout.SWITCHBACK
+            resetDrive()
+        }
+        hand = button("Left") { switchHand() }
+        val short = compact || resources.configuration.screenWidthDp < 655
+        if (stacked) {
+            val identity = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            identity.addView(title, rowParams(0, 48, 1f))
+            identity.addView(course, rowParams(if (compact) 111 else 144, 48))
+            identity.addView(hand, rowParams(if (compact) 86 else 110, 48))
+            root.addView(identity, rowParams(-1, 50))
+        } else {
+            if (!short) toolbar.addView(title, rowParams(0, 48, 1f))
+            toolbar.addView(course, rowParams(0, 48, if (short) 1.28f else .92f))
+            toolbar.addView(hand, rowParams(0, 48, if (short) 1f else .7f))
+        }
         device = button("Device") { showReport() }
-        device.contentDescription = "Device report, refresh rate and session profile"
-        toolbar.addView(device, if (compact) rowParams(0, 48, 1f) else rowParams(78, 48))
+        device.contentDescription = "Device report, refresh and saved profile settings"
         guide = button("Calibrate") { toggleCalibration() }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
-        toolbar.addView(guide, rowParams(if (compact) 86 else 102, 48))
-        toolbar.addView(replay, rowParams(if (compact) 74 else 92, 48))
-        toolbar.addView(reset, rowParams(if (compact) 61 else 75, 48))
-        root.addView(toolbar, rowParams(-1, 57))
+        val stretch = stacked || short
+        toolbar.addView(device, if (stretch) rowParams(0, 48, .88f) else rowParams(78, 48))
+        toolbar.addView(guide, if (stretch) rowParams(0, 48, 1.15f) else rowParams(104, 48))
+        toolbar.addView(replay, if (stretch) rowParams(0, 48, 1f) else rowParams(88, 48))
+        toolbar.addView(reset, if (stretch) rowParams(0, 48, .79f) else rowParams(72, 48))
+        root.addView(toolbar, rowParams(-1, if (stacked) 51 else 56))
 
-        val body = LinearLayout(this).apply { isMotionEventSplittingEnabled = false }
-        val controls = LinearLayout(this).apply {
+        body = LinearLayout(this).apply {
+            // The profile follows the physical hand even when the phone's locale is RTL.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            isMotionEventSplittingEnabled = false
+            if (stacked) orientation = LinearLayout.VERTICAL
+        }
+        controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = rounded(Palette.PANEL)
             setPadding(px(8), px(5), px(8), px(4))
         }
         assist = button("Assist off") {
-            mode = nextMode()
-            resetDrive()
+            if (board.ended && board.replay != null) {
+                showResults()
+            } else {
+                mode = nextMode()
+                resetDrive()
+            }
         }
         caption = TextView(this).apply {
             gravity = Gravity.CENTER
@@ -161,30 +223,53 @@ class MainActivity : Activity() {
             })
         }
         controls.addView(assist, rowParams(-1, 48))
-        controls.addView(pad, rowParams(-1, 0, 1f))
+        padFrame = FrameLayout(this)
+        padFrame.addView(pad)
+        controls.addView(padFrame, rowParams(-1, 0, 1f))
         controls.addView(caption, rowParams(-1, 24))
         plot = ComparisonPlot(this)
         bottom = FrameLayout(this)
         bottom.addView(slider, FrameLayout.LayoutParams(-1, -1))
         bottom.addView(plot, FrameLayout.LayoutParams(-1, -1))
+        hint = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(Palette.TEXT)
+            setSingleLine()
+            setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, 2)
+        }
+        bottom.addView(hint, FrameLayout.LayoutParams(-1, -1))
         controls.addView(bottom, rowParams(-1, 48))
         board = Board(this)
-        if (stacked) {
-            body.orientation = LinearLayout.VERTICAL
-            body.addView(board, rowParams(-1, 0, .42f))
-            body.addView(controls, rowParams(-1, 0, .58f).apply { topMargin = px(6) })
-        } else {
-            body.addView(controls, rowParams(0, -1, .29f))
-            body.addView(board, rowParams(0, -1, .71f).apply { leftMargin = px(8) })
-        }
         root.addView(body, rowParams(-1, 0, 1f))
         setContentView(root)
+        arrangeControls()
         resetDrive()
+    }
+
+    private fun arrangeControls() {
+        val right = preferences.right
+        hand.text = if (right) "Right hand" else "Left hand"
+        hand.contentDescription = "${hand.text}. Tap to move the stick to the opposite hand"
+        body.removeAllViews()
+        if (stacked) {
+            body.addView(board, rowParams(-1, 0, .43f))
+            body.addView(controls, rowParams(-1, 0, .57f).apply { topMargin = px(6) })
+        } else {
+            val panel = rowParams(0, -1, .30f)
+            val field = rowParams(0, -1, .70f).apply { if (right) rightMargin = px(8) else leftMargin = px(8) }
+            if (right) body.addView(board, field)
+            body.addView(controls, panel)
+            if (!right) body.addView(board, field)
+        }
+        val padWidth = if (stacked) px((resources.configuration.screenWidthDp * .68f).toInt()) else -1
+        pad.layoutParams = FrameLayout.LayoutParams(padWidth, -1,
+            if (right) Gravity.END else Gravity.START)
     }
 
     private fun rounded(color: Int) = GradientDrawable().apply {
         setColor(color)
-        cornerRadius = 12f * dp
+        cornerRadius = 14f * dp
+        setStroke(px(1), if (color == Palette.LIME) Palette.LIME else 0xFF304049.toInt())
     }
 
     private fun button(label: String, primary: Boolean = false, click: () -> Unit) =
@@ -217,65 +302,95 @@ class MainActivity : Activity() {
         val filter = when (mode) {
             SteeringMode.RAW -> Raw()
             SteeringMode.ONE_EURO -> Blend(OneEuro(), level / 100f)
-            SteeringMode.PERSONALIZED -> Blend(newFilter(checkNotNull(runProfile)), level / 100f)
+            SteeringMode.PERSONALIZED -> Blend(newLiveFilter(checkNotNull(runProfile)), level / 100f)
             SteeringMode.FUSION -> {
-                val combined = withMotion(newFilter(checkNotNull(runProfile)), checkNotNull(motionProfile))
+                val combined = withMotion(newLiveFilter(checkNotNull(runProfile)), checkNotNull(motionProfile))
                 Blend(FusionRun(combined).also { liveFusion = it }, level / 100f)
             }
         }
         board.mode = if (level == 0) SteeringMode.RAW else mode
-        board.drive = Drive(Lane(TimedFilter(filter, metrics)))
+        board.drive = Drive(Lane(TimedFilter(filter, metrics), layout))
     }
 
     private fun refreshControls() {
         val cal = board.calibration != null
         val comparing = board.replay != null
         val overview = comparing && board.ended
-        val locked = cal || comparing || board.drive.started
+        val locked = loadingProfile || cal || comparing || board.drive.started
         val filtered = mode != SteeringMode.RAW
         device.isEnabled = !locked || board.ended
         device.alpha = if (device.isEnabled) 1f else .45f
-        assist.isEnabled = !locked
-        assist.alpha = if (locked) .72f else 1f
+        val shownCourse = board.replay?.trace?.layout ?: layout
+        course.text = shownCourse.label + "  ⇄"
+        course.contentDescription = "${shownCourse.label} course. Switch difficulty before starting"
+        for (option in listOf(hand, course)) {
+            option.isEnabled = !locked
+            option.alpha = if (locked) .52f else 1f
+        }
+        assist.isEnabled = !locked || (overview && summary != null)
+        assist.alpha = if (assist.isEnabled) 1f else .72f
+        assist.setTextColor(if (overview && summary != null) Palette.LIME else Palette.TEXT)
         assist.text = when {
+            loadingProfile -> "Checking saved profile"
             fitting != null -> "Fitting touch model…"
             cal -> "Touch capture"
-            overview -> "Course times"
+            overview && analysisFailed -> "No signal report"
+            overview && summary == null -> "Calculating…"
+            overview -> "Compare results  ›"
+            displayTrial != null -> "Display check"
             comparing -> "Replay"
             filtered -> "${mode.label} · $level%"
             else -> "Assist off · Raw"
         }
         assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap for ${nextMode().label}."
-        board.keepScreenOn = locked && !board.ended && (!cal || pad.held)
-        pad.isEnabled = !comparing && !board.ended && fitting == null
+        board.keepScreenOn = !loadingProfile && locked && !board.ended && (!cal || pad.held)
+        pad.isEnabled = !loadingProfile && !comparing && !board.ended && fitting == null
         val showPad = if (overview) View.GONE else View.VISIBLE
-        if (pad.visibility != showPad) {
-            pad.visibility = showPad
+        if (padFrame.visibility != showPad) {
+            padFrame.visibility = showPad
             bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
         }
         guide.text = if (cal) "Cancel" else if (profile == null) "Calibrate" else "Recalibrate"
-        guide.isEnabled = !comparing
-        guide.alpha = if (comparing) .45f else 1f
-        replay.isEnabled = !cal
-        replay.alpha = if (cal) .45f else 1f
+        guide.isEnabled = !loadingProfile && !comparing
+        guide.alpha = if (guide.isEnabled) 1f else .45f
+        replay.isEnabled = !loadingProfile && !cal && displayTrial == null
+        replay.alpha = if (replay.isEnabled) 1f else .45f
+        reset.isEnabled = !loadingProfile
         replay.text = when {
+            displayTrial != null -> "Testing"
             comparing -> "Restart"
             board.drive.started -> "Replay"
             else -> "Demo"
         }
-        reset.text = if (comparing) "Drive" else "Reset"
+        reset.text = when {
+            displayTrial != null -> "Stop"
+            comparing -> "Drive"
+            else -> "Reset"
+        }
         slider.visibility = if (filtered && !comparing && !cal) View.VISIBLE else View.INVISIBLE
         plot.visibility = if (comparing) View.VISIBLE else View.GONE
         slider.isEnabled = !locked
+        hint.visibility = if (!comparing && (!filtered || cal)) View.VISIBLE else View.GONE
+        hint.text = when {
+            cal -> "Lift to pause"
+            board.drive.started -> "Lift to stop"
+            profile == null -> "Calibrate for personal steering"
+            else -> "Tap assist to change steering"
+        }
         caption.text = when {
-            fitting != null -> "Session only · Cancel to stop"
+            fitting != null -> "Learning your steering…"
             cal -> "Follow the gold ring"
-            overview -> "Full trace  ·  100% filters"
+            overview -> if (board.replay?.trace?.isTutorial == true) "Scripted  ·  Full strength" else "Your run  ·  Full strength"
+            displayTrial != null -> "Warm-up  ·  30 s"
             comparing -> "Horizontal input  ·  2 s"
             board.drive.started -> "Reset to change assist"
             retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
             mode == SteeringMode.FUSION -> "Experimental · Touch fallback"
-            mode == SteeringMode.PERSONALIZED -> if (motionProfile == null) "Touch only · Strength $level%" else "Tap above for motion assist"
+            mode == SteeringMode.PERSONALIZED -> when {
+                savedTouch -> "Saved touch profile"
+                motionProfile != null -> "Tap above for motion assist"
+                else -> "Touch only · Strength $level%"
+            }
             mode == SteeringMode.ONE_EURO && profile != null -> "Tap above for Personalized"
             filtered -> "Strength   $level%"
             else -> "Tap above for One Euro"
@@ -285,10 +400,16 @@ class MainActivity : Activity() {
     }
 
     private fun resetDrive() {
+        if (displayTrial != null) {
+            board.onFrameDrawn = null
+            metrics.stop()
+            displayTrial = null
+        }
         pad.cancel()
         stopCollection()
         fitting?.cancel(true)
         fitting = null
+        clearAnalysis()
         board.replay = null
         replayFusion = null
         board.showFusion = false
@@ -300,6 +421,7 @@ class MainActivity : Activity() {
         board.clearTracks()
         pad.target = null
         pad.demo = null
+        pad.assisted = null
         refreshControls()
         schedule()
     }
@@ -308,6 +430,7 @@ class MainActivity : Activity() {
         val starting = board.calibration == null
         resetDrive()
         if (starting) {
+            loadGeneration++
             board.calibration = Calibration()
             pad.target = Stick.ZERO
             refreshControls()
@@ -357,6 +480,12 @@ class MainActivity : Activity() {
             is FitResult.Success -> {
                 retry = null
                 profile = result.profile
+                savedTouch = false
+                if (level == 0) {
+                    level = 100
+                    slider.progress = level
+                }
+                saveCurrentIfEnabled()
                 mode = SteeringMode.PERSONALIZED
                 if (motionProfile == null) "Personalized touch ready. Motion did not qualify."
                 else "Personalized touch ready. Experimental motion assist is available."
@@ -376,16 +505,17 @@ class MainActivity : Activity() {
         stopCollection()
         val trace = board.replay?.trace ?: if (board.drive.started) {
             board.drive.finish(now)
-        } else Trace.tutorial()
-        val lanes = mutableListOf(Lane(Raw()), Lane(OneEuro()))
+        } else Trace.tutorial(layout)
+        clearAnalysis()
+        val lanes = mutableListOf(Lane(Raw(), trace.layout), Lane(OneEuro(), trace.layout))
         replayFusion = null
         board.showFusion = false
         runProfile?.let { p ->
-            lanes.add(Lane(newFilter(p)))
+            lanes.add(Lane(newLiveFilter(p), trace.layout))
             motionProfile?.takeIf { trace.samples.any { it.motion != null } }?.let { paired ->
-                val trial = FusionRun(withMotion(newFilter(p), paired))
+                val trial = FusionRun(withMotion(newLiveFilter(p), paired))
                 replayFusion = trial
-                lanes.add(Lane(trial))
+                lanes.add(Lane(trial, trace.layout))
             }
         }
         board.replay = Replay(trace, lanes)
@@ -402,6 +532,7 @@ class MainActivity : Activity() {
         val cal = board.calibration
         if (!collecting) {
             if (event != Contact.DOWN) return
+            loadGeneration++
             motion.start()
             metrics.start()
             board.onFrameDrawn = metrics::onDraw
@@ -438,48 +569,270 @@ class MainActivity : Activity() {
         lastReport = "$source\n${metrics.report()}\n${motion.report()}$fusion"
     }
 
+    @Suppress("DEPRECATION")
+    private fun currentSlot() = ProfileSlot(
+        if (preferences.right) Grip.RIGHT else Grip.LEFT,
+        window.decorView.display?.rotation ?: windowManager.defaultDisplay.rotation
+    )
+
+    private fun switchHand() {
+        if (board.drive.started || board.calibration != null || board.replay != null) return
+        preferences.right = !preferences.right
+        arrangeControls()
+        bindSlot()
+    }
+
+    private fun clearSession() {
+        loadGeneration++
+        profile = null
+        runProfile = null
+        savedTouch = false
+        motionProfile = null
+        peak = null
+        mode = SteeringMode.RAW
+        retry = null
+        lastReport = null
+        level = 100
+        slider.progress = level
+        resetDrive()
+    }
+
+    /** A calibration belongs to the hand and orientation it was captured with. */
+    private fun bindSlot() {
+        reportDialog?.dismiss()
+        loadingProfile = preferences.remember
+        clearSession()
+        val key = currentSlot()
+        slot = key
+        val generation = loadGeneration
+        preferences.load(key) { restored ->
+            if (isDestroyed || isFinishing || generation != loadGeneration || key != slot) return@load
+            loadingProfile = false
+            if (restored == null || key != currentSlot()) {
+                refreshControls()
+                return@load
+            }
+            profile = restored
+            savedTouch = true
+            mode = SteeringMode.PERSONALIZED
+            resetDrive()
+        }
+    }
+
+    private fun notifyPlayer(note: String) {
+        if (!isFinishing && !isDestroyed && active) Toast.makeText(this, note, Toast.LENGTH_LONG).show()
+    }
+
+    private fun saveCurrentIfEnabled() {
+        val key = slot ?: return
+        val current = profile ?: return
+        preferences.save(key, current) { success ->
+            if (key != slot || current !== profile || !preferences.remember || isDestroyed) return@save
+            savedTouch = success
+            if (!success) notifyPlayer("Profile works for this session. Saving failed.")
+            refreshControls()
+        }
+    }
+
+    private fun show(panel: Panel) {
+        if (isFinishing || isDestroyed || !active) return
+        reportDialog?.dismiss()
+        reportDialog = panel
+        panel.setOnDismissListener { if (reportDialog === panel) reportDialog = null }
+        panel.show()
+    }
+
+    private fun askToSave() {
+        show(Panel(this, "Save on this phone?", "Personal device only").apply {
+            detail("Save fitted touch parameters for each hand and screen orientation. They stay in private app storage and load automatically when you return.")
+            detail("Touch recordings and motion readings stay in memory. Use session mode on shared or competition phones. You can turn saving off to erase all saved profiles.")
+            action("Enable local saving") {
+                preferences.setRemember(true) { ok ->
+                    if (!ok) notifyPlayer("Erase the previous files before enabling saving.")
+                    else if (preferences.remember) notifyPlayer("Profile saving enabled for this phone.")
+                }
+                saveCurrentIfEnabled()
+            }
+        })
+    }
+
+    private fun askToForget(all: Boolean) {
+        val key = slot ?: return
+        show(Panel(this, if (all) "Remove saved profiles?" else "Delete this profile?", "Profile controls").apply {
+            detail(if (all) "This turns off saving, clears the current session and removes profiles for both hands and all orientations."
+                else "This removes the current hand and orientation profile and clears this run. You can calibrate again.")
+            action(if (all) "Turn off and erase all" else "Confirm deletion") {
+                clearSession()
+                val done: (Boolean) -> Unit = { ok ->
+                    val message = when {
+                        ok -> "Profile removed"
+                        all -> "Erase incomplete. In Device, retry erasing saved profiles."
+                        else -> "Could not erase this file. Use Device to erase all profiles."
+                    }
+                    notifyPlayer(message)
+                }
+                if (all) preferences.setRemember(false, done) else preferences.forget(key, done)
+            }
+        })
+    }
+
     private fun showReport() {
-        val message = buildString {
-            appendLine(if (fastRefresh) "Requested: highest refresh rate" else "Requested: closest to 60 Hz")
-            appendLine(if (motionProfile == null) "Touch only · no reliable motion fit"
-                else "Experimental motion available · falls back to touch")
-            retry?.let { appendLine("\n$it") }
-            val quality = profile?.quality
-            if (quality == null) {
-                appendLine("\nRaw and One Euro available. Calibrate for Personalized.")
+        val session = profile
+        val measured = lastReport
+        show(Panel(this, "Controls & device", "SteadyPlay   /   Settings").apply {
+            heading("Touch profile")
+            val side = if (preferences.right) "Right hand" else "Left hand"
+            detail("$side  ·  " + if (preferences.remember) "Local saving enabled" else "Session only")
+            if (session == null) {
+                detail("Follow the six calibration cues to enable personalized steering. Choose your hand and orientation first.")
             } else {
-                appendLine(if (retry != null) "\nEarlier calibration kept for this session." else "\nSession profile")
-                appendLine("Usable windows: ${quality.holds} hold, ${quality.turns} sweep")
-                appendLine(String.format(Locale.US, "Jitter %.3f, deflection %.3f stick radii",
-                    quality.jitter, quality.deflection))
-                appendLine(peak?.let { String.format(Locale.US, "Repeatable hold variation: %.1f Hz", it.hz) }
-                    ?: "No consistent hold frequency detected")
+                val q = session.quality
+                detail(String.format(Locale.US, "%d hold windows  ·  %d sweep windows\nJitter %.3f  ·  Deflection %.3f stick radii",
+                    q.holds, q.turns, q.jitter, q.deflection))
+                peak?.let { detail(String.format(Locale.US, "Repeatable hold variation %.1f Hz", it.hz)) }
+                detail(if (motionProfile == null) "Touch only. No reliable motion fit for this session."
+                    else "Experimental motion is available. Unreliable or missing readings use touch.")
             }
-            appendLine()
-            append(lastReport ?: "Drive or calibrate to collect device measurements.")
+            retry?.let { detail(it) }
+            when {
+                preferences.erasePending -> action("Retry erasing saved profiles") { askToForget(true) }
+                preferences.remember -> action("Turn off saving and erase profiles") { askToForget(true) }
+                else -> action("Remember profiles on this phone…") { askToSave() }
+            }
+            if (session != null) action("Delete current profile…") { askToForget(false) }
+            heading("Display")
+            detail(when {
+                preferredHz != null -> "Requesting ${preferredHz?.roundToInt()} Hz for this session."
+                fastRefresh -> "Requesting the highest same-resolution rate."
+                else -> "Requesting the mode closest to 60 Hz."
+            })
+            action(if (fastRefresh || preferredHz != null) "Request 60 Hz" else "Request highest refresh rate") {
+                setDisplayMode(!fastRefresh && preferredHz == null)
+            }
+            val rates = metrics.rates()
+            if (preferredHz != null) action("Request highest refresh rate") { setDisplayMode(true) }
+            for (rate in rates) if (rate > 61f && rate != rates.lastOrNull() && rate != preferredHz) {
+                action("Try ${rate.roundToInt()} Hz for this session") { setDisplayMode(false, rate) }
+            }
+            heading("Display check")
+            detail("30 s warm-up, then 60 s of the same two-lane Switchback demo. Measures drawing performance without touch or sensor data. Stop cancels the check.")
+            if (board.replay == null && !board.drive.started) {
+                action("Run 90 s display check") { startDisplayCheck() }
+            } else detail("Return to Drive or Reset first to keep your results.")
+            lastDisplayCheck?.let { report ->
+                detail(report)
+                copy("Copy display check", report)
+            }
+            heading("Last measurement")
+            detail(measured ?: "Drive or calibrate to measure your phone.")
+            if (measured != null) {
+                detail("Event to draw is a software estimate. It does not measure when the screen emits light.")
+                copy("Copy device report", measured)
+            }
+            heading("How to play")
+            detail("Drag up, turn right at the bend and steer through all five openings. Precision adds two course corrections. Lift to stop. A cyan ring shows the assisted input. Reset to change course, hand or steering mode.")
+            detail("Demo uses a scripted recording. Replay uses your own touches with independent full-strength filters for comparison. Motion appears only when it changes a sample.")
+        })
+    }
+
+    private fun setDisplayMode(fast: Boolean, rate: Float? = null) {
+        preferredHz = rate
+        fastRefresh = fast
+        if (rate == null) preferences.fast = fast
+        metrics.requestRefresh(fast, rate)
+        notifyPlayer("Display preference updated. Reopen Device for the display check.")
+    }
+
+    private fun startDisplayCheck() {
+        resetDrive()
+        val trial = DisplayTrial(SystemClock.uptimeMillis())
+        displayTrial = trial
+        trialTextSeconds = -1
+        board.replay = trial.replay
+        plot.clear()
+        refreshControls()
+        schedule()
+    }
+
+    private fun renderTrial(trial: DisplayTrial, now: Long) {
+        val measuring = trial.measuring
+        trial.advance(now)
+        if (trial.complete) {
+            resetDrive()
+            val report = "Switchback  /  Simulated input  /  60 s\n" + metrics.report(displayOnly = true)
+            lastDisplayCheck = report
+            show(Panel(this, "Display check", "Completed   /   60 seconds").apply {
+                detail(report)
+                detail("Repeat three times per mode. Compare the measured frame rates. Test touch response separately during a live drive.")
+                copy("Copy display check", report)
+            })
+            return
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Device report")
-            .setMessage(message)
-            .setPositiveButton("Close", null)
-            .setNeutralButton(if (fastRefresh) "Use 60 Hz" else "Use highest") { _, _ ->
-                fastRefresh = !fastRefresh
-                metrics.requestRefresh(fastRefresh)
+        if (!measuring && trial.measuring) {
+            metrics.start()
+            board.onFrameDrawn = metrics::onDraw
+        }
+        if (trial.remainingSeconds != trialTextSeconds) {
+            trialTextSeconds = trial.remainingSeconds
+            caption.text = (if (trial.measuring) "Measuring" else "Warm-up") + "  ·  $trialTextSeconds s"
+        }
+        val lap = trial.replay
+        if (board.replay !== lap) {
+            board.replay = lap
+            board.clearTracks()
+            plot.clear()
+        }
+        board.elapsed = lap.positionMs
+        plot.append(lap.positionMs, lap.lanes, false)
+        pad.demo = lap.lanes.first().stick
+        pad.invalidate()
+        board.invalidate()
+        schedule()
+    }
+
+    private fun clearAnalysis() {
+        analysis?.cancel(true)
+        analysis = null
+        summary = null
+        board.insights = null
+        analysisFailed = false
+    }
+
+    private fun analyze(replay: Replay) {
+        val touch = runProfile
+        val paired = motionProfile.takeIf { board.showFusion }
+        val courses = replay.lanes.take(if (paired == null) 3 else 4).map { it.display }
+        analysis = worker.submit {
+            val result = try {
+                val filters = mutableListOf<SteeringFilter>(Raw(), OneEuro())
+                touch?.let { p ->
+                    filters.add(newLiveFilter(p))
+                    paired?.let { filters.add(withMotion(newLiveFilter(p), it)) }
+                }
+                ReplayInsights.analyze(replay.trace, filters, courses)
+            } catch (_: java.util.concurrent.CancellationException) {
+                return@submit
+            } catch (e: RuntimeException) {
+                android.util.Log.w("SteadyPlay", "Replay analysis failed", e)
+                null
             }
-        if (profile != null) {
-            dialog.setNegativeButton("Delete profile") { _, _ ->
-                profile = null
-                motionProfile = null
-                peak = null
-                mode = SteeringMode.RAW
-                retry = null
-                lastReport = null
-                level = 100
-                slider.progress = level
-                resetDrive()
+            runOnUiThread {
+                if (isFinishing || isDestroyed || replay !== board.replay || !board.ended) return@runOnUiThread
+                summary = result
+                analysisFailed = result == null
+                board.insights = result
+                plot.turnMarkersMs = result?.turnMarkersMs.orEmpty()
+                refreshControls()
             }
         }
-        reportDialog = dialog.show().apply { setOnDismissListener { reportDialog = null } }
+    }
+
+    private fun showResults() {
+        val replay = board.replay ?: return
+        val report = summary ?: return
+        show(Panel(this, "Steering comparison", replay.trace.layout.label + "   /   Results").apply {
+            results(replay, report)
+        })
     }
 
     private val frame = Runnable {
@@ -495,6 +848,10 @@ class MainActivity : Activity() {
     }
 
     private fun render(now: Long) {
+        displayTrial?.let {
+            renderTrial(it, now)
+            return
+        }
         val cal = board.calibration
         val run = board.drive
         val comparison = board.replay
@@ -513,7 +870,7 @@ class MainActivity : Activity() {
                 board.keepScreenOn = pad.held
                 if (pad.held) schedule()
             }
-            comparison != null -> {
+            comparison != null && !board.ended -> {
                 comparison.seekForward(now - replayStart)
                 board.showFusion = (replayFusion?.corrected ?: 0) > 0
                 board.elapsed = comparison.positionMs
@@ -523,12 +880,14 @@ class MainActivity : Activity() {
                 board.ended = comparison.ended
                 if (!board.ended) schedule() else {
                     plot.showResult(comparison.lanes)
+                    analyze(comparison)
                     refreshControls()
                 }
             }
             run.started && !board.ended -> {
                 val at = run.elapsed(now)
                 val position = run.lane.preview(at)
+                pad.assisted = if (pad.held && board.usingFilter) run.lane.stick else null
                 board.elapsed = at
                 if (at == RUN_LIMIT_MS || position.finished || run.full) {
                     run.finish(now)
@@ -545,12 +904,15 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        metrics.requestRefresh(fastRefresh)
+        metrics.requestRefresh(fastRefresh, preferredHz)
         active = true
+        getSystemService(DisplayManager::class.java)?.registerDisplayListener(rotations, null)
+        if (slot != currentSlot()) bindSlot()
         schedule()
     }
 
     override fun onPause() {
+        getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(rotations)
         reportDialog?.dismiss()
         pad.cancel()
         stopCollection()
@@ -563,6 +925,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        loadGeneration++
         worker.shutdownNow()
         super.onDestroy()
     }

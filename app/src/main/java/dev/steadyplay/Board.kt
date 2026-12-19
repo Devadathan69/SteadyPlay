@@ -8,11 +8,11 @@ import dev.steadyplay.input.*
 import kotlin.math.*
 
 object Palette {
-    const val DARK = 0xFF091418.toInt()
-    const val PANEL = 0xFF112228.toInt()
+    const val DARK = 0xFF080E13.toInt()
+    const val PANEL = 0xFF111C24.toInt()
     const val TEXT = 0xFFF0F9F7.toInt()
     const val MUTED = 0xFFA2BBC0.toInt()
-    const val LIME = 0xFFC2F571.toInt()
+    const val LIME = 0xFFC4FA67.toInt()
     const val GOLD = 0xFFFFBD75.toInt()
     const val CYAN = 0xFF78DEFF.toInt()
     const val CORAL = 0xFFFF7D77.toInt()
@@ -31,11 +31,44 @@ class Board(context: Context) : View(context) {
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     private val bold = Typeface.create("sans-serif-medium", Typeface.NORMAL)
     private val mono = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-    private val route = Path().apply {
-        moveTo(Course.START_X, Course.START_Y)
-        lineTo(Course.START_X, Course.TURN_Y)
-        lineTo(Course.GOAL_X, Course.TURN_Y)
+    private val routes = CourseLayout.entries.associateWith { layout ->
+        Path().apply {
+            moveTo(Course.START_X, Course.START_Y)
+            lineTo(Course.START_X, Course.TURN_Y)
+            for (gate in layout.gates) if (gate.vertical) lineTo(gate.x, gate.y)
+            lineTo(Course.GOAL_X, Course.TURN_Y)
+        }
     }
+    private val surface = LinearGradient(0f, 0f, 980f, 510f,
+        0xFF142631.toInt(), 0xFF0E1820.toInt(), Shader.TileMode.CLAMP)
+    private val hintArrow = Path().apply {
+        moveTo(-8f, 10f)
+        lineTo(0f, -1f)
+        lineTo(8f, 10f)
+    }
+    private val boost = Path().apply {
+        moveTo(-12f, -18f)
+        lineTo(0f, -24f)
+        lineTo(12f, -18f)
+        lineTo(12f, 14f)
+        lineTo(6f, 19f)
+        lineTo(-6f, 19f)
+        lineTo(-12f, 14f)
+        close()
+    }
+    private val lastX = FloatArray(SteeringMode.entries.size) { Float.NaN }
+    private val lastY = FloatArray(SteeringMode.entries.size) { Float.NaN }
+    private val lastAngle = FloatArray(SteeringMode.entries.size)
+    private val shortLabels = listOf("Raw", "One Euro", "Personal", "Motion")
+    var insights: ReplayInsights? = null
+        set(value) {
+            field = value
+            wobble = value?.lanes?.map { it.wobbleText().replace("No comparison", "N/A") }.orEmpty()
+            delay = value?.lanes?.map { it.delayText() }.orEmpty()
+            invalidate()
+        }
+    private var wobble: List<String> = emptyList()
+    private var delay: List<String> = emptyList()
     private val dash = DashPathEffect(floatArrayOf(11f, 20f), 0f)
     private val tracks = Array(SteeringMode.entries.size) { Path() }
     private val bounds = RectF()
@@ -59,6 +92,9 @@ class Board(context: Context) : View(context) {
     fun clearTracks() {
         tracks.forEach { it.rewind() }
         trackStarted = false
+        lastX.fill(Float.NaN)
+        lastY.fill(Float.NaN)
+        lastAngle.fill(0f)
     }
 
     private fun fill(color: Int) {
@@ -73,10 +109,14 @@ class Board(context: Context) : View(context) {
     }
 
     private fun label(c: Canvas, value: String, x: Float, y: Float, size: Float,
-                      color: Int = Palette.TEXT, small: Boolean = false) {
+                      color: Int = Palette.TEXT, small: Boolean = false, maxWidth: Float = 0f) {
         fill(color)
         ink.typeface = if (small) mono else bold
         ink.textSize = size
+        if (maxWidth > 0f) {
+            val width = ink.measureText(value)
+            if (width > maxWidth) ink.textSize = size * maxWidth / width
+        }
         c.drawText(value, x, y, ink)
     }
 
@@ -91,10 +131,18 @@ class Board(context: Context) : View(context) {
         clip.rewind()
         clip.addRoundRect(bounds, 30f, 30f, Path.Direction.CW)
         c.clipPath(clip)
-        c.drawColor(Palette.PANEL)
-        line(0xFF1A3036.toInt(), 1.5f)
+        fill(Palette.PANEL)
+        ink.shader = surface
+        c.drawRect(bounds, ink)
+        ink.shader = null
+        line(0xFF1D313B.toInt(), 1f)
         for (x in 0..1000 step 40) c.drawLine(x.toFloat(), 0f, x.toFloat(), 600f, ink)
         for (y in 0..600 step 40) c.drawLine(0f, y.toFloat(), 1000f, y.toFloat(), ink)
+        line(0xFF3E5661.toInt(), 1.6f)
+        for (x in 40..960 step 120) for (y in 40..580 step 120) {
+            c.drawLine(x - 4f, y.toFloat(), x + 4f, y.toFloat(), ink)
+            c.drawLine(x.toFloat(), y - 4f, x.toFloat(), y + 4f, ink)
+        }
         val tenths = elapsed / 100
         if (previousTenth != tenths) {
             time = "${tenths / 10}.${tenths % 10} s"
@@ -102,6 +150,8 @@ class Board(context: Context) : View(context) {
         }
         val cal = calibration
         if (cal != null) drawGuide(c) else drawCourse(c)
+        line(0xFF354B56.toInt(), 3f)
+        c.drawRoundRect(bounds, 30f, 30f, ink)
         c.restore()
     }
 
@@ -112,7 +162,7 @@ class Board(context: Context) : View(context) {
         if (elapsed == Calibration.TOTAL_MS) {
             label(c, "Fitting touch model…", 72f, 224f, 69f)
         } else {
-            label(c, cue.prompt, 72f, 224f, 69f)
+            label(c, cue.prompt, 72f, 224f, 69f, maxWidth = 850f)
             label(c, if (held) "Follow the gold ring with your thumb." else "Touch the stick to continue.",
                 75f, 302f, 36f, Palette.MUTED)
             label(c, "Lift to pause. Use your usual grip.", 75f, 361f, 33f, Palette.MUTED)
@@ -131,18 +181,31 @@ class Board(context: Context) : View(context) {
     private fun drawCourse(c: Canvas) {
         val compare = replay
         val lead = compare?.lanes?.first() ?: drive.lane
+        val layout = lead.layout
+        val route = routes.getValue(layout)
         ink.strokeJoin = Paint.Join.ROUND
         ink.strokeCap = Paint.Cap.ROUND
-        line(0xFF304A4F.toInt(), 167f)
+        line(0xFF0A1319.toInt(), 181f)
         c.drawPath(route, ink)
-        line(0xFF1C353B.toInt(), 161f)
+        line(0xFF55707B.toInt(), 168f)
         c.drawPath(route, ink)
-        line(0xFF567278.toInt(), 3f)
+        line(0xFF213844.toInt(), 162f)
+        c.drawPath(route, ink)
+        line(0xFF1C303B.toInt(), 132f)
+        c.drawPath(route, ink)
+        line(0xFF62818B.toInt(), 3f)
         ink.pathEffect = dash
         c.drawPath(route, ink)
         ink.pathEffect = null
-        for (index in Course.gates.indices) {
-            val g = Course.gates[index]
+        line(0xFF9ABFC4.toInt(), 4f)
+        for (y in 332..352 step 20) {
+            c.save()
+            c.translate(180f, y.toFloat())
+            c.drawPath(hintArrow, ink)
+            c.restore()
+        }
+        for (index in layout.gates.indices) {
+            val g = layout.gates[index]
             val status = lead.display.status(index)
             val color = when (status) {
                 GateStatus.PASSED -> Palette.LIME
@@ -152,17 +215,31 @@ class Board(context: Context) : View(context) {
             c.save()
             c.translate(g.x, g.y)
             if (g.vertical) c.rotate(90f)
-            line(color, 11f)
-            c.drawLine(-81f, 0f, -g.halfWidth - 5.5f, 0f, ink)
-            c.drawLine(81f, 0f, g.halfWidth + 5.5f, 0f, ink)
+            line(color, 5f)
+            c.drawLine(-79f, 0f, -g.halfWidth - 6f, 0f, ink)
+            c.drawLine(79f, 0f, g.halfWidth + 6f, 0f, ink)
+            for (s in -1..1 step 2) {
+                val post = s * (g.halfWidth + 6f)
+                fill(Palette.DARK)
+                c.drawRoundRect(post - 9f, -16f, post + 9f, 16f, 6f, 6f, ink)
+                fill(color)
+                c.drawRoundRect(post - 6f, -12f, post + 6f, 12f, 4f, 4f, ink)
+                c.drawCircle(s * 78f, 0f, 5f, ink)
+            }
             c.restore()
             val mark = when (status) {
                 GateStatus.PENDING -> digits[index + 1]
                 GateStatus.MISSED -> "×"
                 GateStatus.PASSED -> "✓"
             }
-            label(c, mark, if (g.vertical) g.x - 8 else 50f, if (g.vertical) 36f else g.y + 10, 29f, color)
+            val markX = if (g.vertical) g.x else 63f
+            val markY = if (g.vertical) maxOf(25f, g.y - 108f) else g.y
+            fill(Palette.DARK)
+            c.drawCircle(markX, markY, 19f, ink)
+            label(c, mark, markX - 8f, markY + 9f, 25f, color, true)
         }
+        fill(0x223FF7C0)
+        c.drawCircle(Course.GOAL_X, Course.TURN_Y, 55f, ink)
         line(Palette.LIME, 4f)
         c.drawCircle(Course.GOAL_X, Course.TURN_Y, Course.GOAL_RADIUS, ink)
         for (i in 0..3) for (j in 0..3) {
@@ -182,36 +259,54 @@ class Board(context: Context) : View(context) {
             drawRover(c, compare.lanes[i], i, SteeringMode.entries[i].color)
         }
         trackStarted = true
+        // Keep off-route rovers visible. Players can recover from a missed entrance.
+        if (!ended && (if (compare == null) overlapsCard(lead) else
+                compare.lanes.indices.any { (it != SteeringMode.FUSION.ordinal || showFusion) && overlapsCard(compare.lanes[it]) })) {
+            ink.strokeCap = Paint.Cap.BUTT
+            return
+        }
         ink.strokeCap = Paint.Cap.BUTT
+        fill(0xEC0B151E.toInt())
+        c.drawRoundRect(292f, 258f, 964f, 567f, 24f, 24f, ink)
+        line(0xFF324956.toInt(), 2f)
+        c.drawRoundRect(292f, 258f, 964f, 567f, 24f, 24f, ink)
         if (compare == null) {
             val modeLabel = when (mode) {
-                SteeringMode.RAW -> "01  /  RAW"
-                SteeringMode.ONE_EURO -> "01  /  ONE EURO"
+                SteeringMode.RAW -> "ASSIST OFF  /  RAW"
+                SteeringMode.ONE_EURO -> "ASSIST  /  ONE EURO"
                 SteeringMode.PERSONALIZED -> "PERSONALIZED  /  TOUCH ONLY"
                 SteeringMode.FUSION -> "EXPERIMENTAL  /  MOTION"
             }
-            label(c, modeLabel, 335f, 305f, 25f, Palette.LIME, true)
+            label(c, modeLabel, 335f, 305f, 25f, Palette.LIME, true, 427f)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
             val result = lead.display
             val title = when {
                 result.finished -> "Dock reached"
                 ended -> "Run ended"
-                !drive.started -> "Switchback"
+                !drive.started -> layout.label
                 !held -> "Rover stopped"
                 result.y > 175f && result.x < 290f -> "Head up"
                 result.x < 280f -> "Turn right"
+                layout == CourseLayout.PRECISION && result.x < 545f -> "Ease down"
+                layout == CourseLayout.PRECISION && result.x < 765f -> "Ease up"
                 else -> "Reach the dock"
             }
             label(c, title, 332f, 389f, 62f)
             score(c, result, 452f, Palette.TEXT)
             val tip = when {
                 ended -> "Replay this run or reset to drive."
+                !drive.started && layout == CourseLayout.PRECISION -> "Narrow gates. Follow the bends."
                 !drive.started -> "Drag up, then turn right."
                 !held -> "Drag to resume or watch the replay."
                 else -> "Lift to stop. Cross between the posts."
             }
-            label(c, tip, 335f, 520f, 31f, Palette.MUTED)
+            label(c, tip, 335f, 520f, 31f, Palette.MUTED, maxWidth = 600f)
         } else {
+            val result = insights
+            if (ended && result != null) {
+                drawSummary(c, result)
+                return
+            }
             label(c, if (compare.trace.simulated) "SIMULATED INPUT" else "YOUR INPUT", 335f, 305f, 27f, Palette.TEXT, true)
             label(c, time, 781f, 305f, 29f, Palette.TEXT, true)
             val compact = compare.lanes.size >= 3
@@ -232,6 +327,28 @@ class Board(context: Context) : View(context) {
         }
     }
 
+    private fun overlapsCard(lane: Lane): Boolean =
+        lane.display.x >= 264f && lane.display.y >= 230f
+
+    private fun drawSummary(c: Canvas, result: ReplayInsights) {
+        label(c, if (result.labelled) "SCRIPTED DEMO" else "ESTIMATED", 318f, 302f, 23f, Palette.MUTED, true)
+        label(c, "GATES", 507f, 302f, 23f, Palette.MUTED, true)
+        label(c, "WOBBLE", 629f, 302f, 23f, Palette.MUTED, true)
+        label(c, "TURN", 819f, 302f, 23f, Palette.MUTED, true)
+        val spacing = if (result.lanes.size < 4) 59f else 46f
+        val y0 = if (result.lanes.size == 2) 382f else 355f
+        for (i in result.lanes.indices) {
+            val lane = result.lanes[i]
+            val y = y0 + spacing * i
+            val hue = SteeringMode.entries[i].color
+            label(c, shortLabels[i], 318f, y, 30f, hue)
+            label(c, digits[lane.passed] + "/5", 514f, y, 27f, Palette.TEXT, true)
+            label(c, if (i == 0) "Baseline" else wobble[i], 629f, y, 25f, Palette.TEXT, maxWidth = 180f)
+            label(c, if (i == 0) "—" else delay[i], 819f, y, 25f, Palette.TEXT, maxWidth = 132f)
+        }
+        label(c, "vs Raw   /   See Compare results for detail", 318f, 542f, 25f, Palette.MUTED)
+    }
+
     private val scores = Array(6) { p -> Array(6) { m -> "$p / 5 passed    $m missed" } }
     private fun score(c: Canvas, result: Course, y: Float, color: Int, x: Float = 335f) {
         label(c, scores[result.passed][result.missed], x, y, 32f, color)
@@ -240,20 +357,40 @@ class Board(context: Context) : View(context) {
     private fun drawRover(c: Canvas, lane: Lane, index: Int, color: Int) {
         val course = lane.display
         val path = tracks[index]
-        if (!trackStarted) path.moveTo(Course.START_X, Course.START_Y)
-        path.lineTo(course.x, course.y)
+        if (!trackStarted || lastX[index].isNaN()) path.moveTo(Course.START_X, Course.START_Y)
+        if (course.x != lastX[index] || course.y != lastY[index]) {
+            path.lineTo(course.x, course.y)
+            lastX[index] = course.x
+            lastY[index] = course.y
+        }
         line(color, when (index) { 0 -> 7f; 1 -> 4f; else -> 2f })
         c.drawPath(path, ink)
         c.save()
         c.translate(course.x, course.y)
-        if (lane.stick != Stick.ZERO) c.rotate(atan2(lane.stick.x, -lane.stick.y) * 180f / PI.toFloat())
+        if (lane.stick != Stick.ZERO) lastAngle[index] = atan2(lane.stick.x, -lane.stick.y) * 180f / PI.toFloat()
+        c.rotate(lastAngle[index])
+        fill((color and 0xFFFFFF) or 0x22000000)
+        c.drawCircle(0f, 0f, 32f, ink)
         fill(Palette.DARK)
-        c.drawRoundRect(-17f, -16f, 17f, 16f, 6f, 6f, ink)
+        c.drawRoundRect(-15f, -20f, 15f, 22f, 6f, 6f, ink)
+        for (s in -1..1 step 2) {
+            for (wheel in -1..1) {
+                val x = s * 15f
+                val y = wheel * 14f
+                fill(Palette.DARK)
+                c.drawRoundRect(x - 5f, y - 6f, x + 5f, y + 6f, 2f, 2f, ink)
+                line(0xFF82959F.toInt(), 2f)
+                c.drawLine(x - 3f, y, x + 3f, y, ink)
+            }
+        }
         fill(color)
-        c.drawRoundRect(-12f, -19f, 12f, 19f, 6f, 6f, ink)
+        c.drawPath(boost, ink)
         fill(Palette.DARK)
-        c.drawRoundRect(-8f, -11f, 8f, -2f, 3f, 3f, ink)
-        c.drawCircle(0f, 8f, 4f, ink)
+        c.drawRoundRect(-9f, -14f, 9f, -4f, 3f, 3f, ink)
+        c.drawCircle(0f, 6f, 6f, ink)
+        fill(Palette.TEXT)
+        c.drawCircle(-5f, -10f, 2f, ink)
+        c.drawCircle(5f, -10f, 2f, ink)
         c.restore()
     }
 }
