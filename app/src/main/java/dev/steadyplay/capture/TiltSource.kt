@@ -6,6 +6,8 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.view.Surface
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /** Supplies screen-relative roll from Android's gyro/accelerometer orientation fusion. */
 class TiltSource(private val activity: Activity) {
@@ -21,7 +23,6 @@ class TiltSource(private val activity: Activity) {
                     event.accuracy <= SensorManager.SENSOR_STATUS_UNRELIABLE) return
                 val matrix = FloatArray(9)
                 val remapped = FloatArray(9)
-                val orientation = FloatArray(3)
                 SensorManager.getRotationMatrixFromVector(matrix, event.values)
                 val axes = when (activity.window.decorView.display?.rotation ?: Surface.ROTATION_0) {
                     Surface.ROTATION_90 -> SensorManager.AXIS_Y to SensorManager.AXIS_MINUS_X
@@ -30,8 +31,10 @@ class TiltSource(private val activity: Activity) {
                     else -> SensorManager.AXIS_X to SensorManager.AXIS_Y
                 }
                 if (SensorManager.remapCoordinateSystem(matrix, axes.first, axes.second, remapped)) {
-                    SensorManager.getOrientation(remapped, orientation)
-                    latest = orientation[2].takeIf { it.isFinite() }
+                    // Gravity projected onto screen X. Euler roll becomes singular
+                    // when the phone is held upright in landscape.
+                    latest = atan2(-remapped[6].toDouble(), hypot(remapped[7].toDouble(), remapped[8].toDouble()))
+                        .toFloat().takeIf { it.isFinite() }
                 }
             }
 

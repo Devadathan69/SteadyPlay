@@ -24,6 +24,7 @@ import dev.steadyplay.performance.MovementExport
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Count changed measurements across re-grips, never just sensor availability. */
@@ -56,6 +57,10 @@ private class TimedFilter(private val filter: SteeringFilter, private val metric
 /** Use the same course and input scale within a session in either orientation. */
 @SuppressLint("SetTextI18n")
 class MainActivity : Activity() {
+    private var tiltDriving = false
+    private var smoothTilt = 0f
+    private var lastTiltFrame = 0L
+    private lateinit var driveMode: Button
     private lateinit var board: Board
     private lateinit var pad: Joystick
     private lateinit var assist: Button
@@ -185,12 +190,20 @@ class MainActivity : Activity() {
         tiltGuide = button("Calibrate tilt") {
             if (tiltCalibration != null) cancelTiltCalibration("Tilt setup cancelled.") else startTiltCalibration()
         }
+        driveMode = button("Touch drive") {
+            tiltDriving = !tiltDriving
+            smoothTilt = 0f
+            lastTiltFrame = 0L
+            if (!tiltDriving) tilt.stop()
+            resetDrive()
+        }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
         val stretch = stacked || short
         toolbar.addView(device, if (stretch) rowParams(0, 48, .88f) else rowParams(78, 48))
         toolbar.addView(guide, if (stretch) rowParams(0, 48, 1f) else rowParams(96, 48))
         toolbar.addView(tiltGuide, if (stretch) rowParams(0, 48, 1.18f) else rowParams(112, 48))
+        toolbar.addView(driveMode, if (stretch) rowParams(0, 48, 1.1f) else rowParams(110, 48))
         toolbar.addView(replay, if (stretch) rowParams(0, 48, 1f) else rowParams(88, 48))
         toolbar.addView(reset, if (stretch) rowParams(0, 48, .79f) else rowParams(72, 48))
         root.addView(toolbar, rowParams(-1, if (stacked) 51 else 56))
@@ -327,9 +340,10 @@ class MainActivity : Activity() {
     }
 
     private fun prepareDrive() {
+        val driveLayout = if (tiltDriving) CourseLayout.TILT else layout
         runProfile = profile
         liveFusion = null
-        val filter = when (mode) {
+        val filter = if (tiltDriving) Raw() else when (mode) {
             SteeringMode.RAW -> Raw()
             SteeringMode.ONE_EURO -> Blend(OneEuro(), level / 100f)
             SteeringMode.PERSONALIZED -> Blend(newLiveFilter(checkNotNull(runProfile)), level / 100f)
@@ -338,14 +352,40 @@ class MainActivity : Activity() {
                 Blend(FusionRun(combined).also { liveFusion = it }, level / 100f)
             }
         }
-        board.mode = if (level == 0) SteeringMode.RAW else mode
+        board.mode = if (tiltDriving || level == 0) SteeringMode.RAW else mode
         val references = buildList {
-            add(Lane(Raw(), layout, measureFilter = true))
-            add(Lane(OneEuro(), layout, measureFilter = true))
-            runProfile?.let { add(Lane(newLiveFilter(it), layout, measureFilter = true)) }
+            if (!tiltDriving) {
+                add(Lane(Raw(), driveLayout, measureFilter = true))
+                add(Lane(OneEuro(), driveLayout, measureFilter = true))
+                runProfile?.let { add(Lane(newLiveFilter(it), driveLayout, measureFilter = true)) }
+            }
         }
         val appliedStrength = if (board.mode == SteeringMode.RAW) 0 else level
-        board.drive = Drive(Lane(TimedFilter(filter, metrics), layout), references, board.mode.ordinal, appliedStrength)
+        board.drive = Drive(Lane(TimedFilter(filter, metrics), driveLayout), references, board.mode.ordinal, appliedStrength)
+    }
+
+    /** Default tilt is deliberately simple; a successful setup replaces it with the fitted profile. */
+    private fun tiltSteering(): Float {
+        val roll = tilt.roll() ?: return 0f
+        tiltProfile?.let { return it.steering(roll) }
+        val raw = (roll / .62f).coerceIn(-1f, 1f)
+        val magnitude = abs(raw)
+        if (magnitude <= .055f) return 0f
+        return if (raw < 0f) -(magnitude - .055f) / .945f else (magnitude - .055f) / .945f
+    }
+
+    /** The rover advances continuously; roll supplies only its left/right steering component. */
+    private fun recordTiltDrive(now: Long) {
+        if (!tiltDriving || board.drive.closed || board.replay != null || board.calibration != null ||
+            tiltCalibration != null || fitting != null || board.ended) return
+        if (tilt.roll() == null) return
+        val dt = if (lastTiltFrame == 0L) 0L else (now - lastTiltFrame).coerceIn(0L, 50L)
+        lastTiltFrame = now
+        val target = tiltSteering() * .72f
+        val alpha = if (dt == 0L) 1f else (1.0 - kotlin.math.exp(-dt / 75.0)).toFloat()
+        smoothTilt += alpha * (target - smoothTilt)
+        val input = Stick.normalized(smoothTilt, -.58f)
+        board.drive.record(now, input, if (board.drive.started) Contact.MOVE else Contact.DOWN)
     }
 
     private fun refreshControls() {
@@ -354,17 +394,20 @@ class MainActivity : Activity() {
         val comparing = board.replay != null
         val overview = comparing && board.ended
         val locked = loadingProfile || cal || imuCal || comparing || board.drive.started
-        val filtered = mode != SteeringMode.RAW
+        val filtered = !tiltDriving && mode != SteeringMode.RAW
+        driveMode.text = if (tiltDriving) "Tilt drive" else "Touch drive"
+        driveMode.contentDescription = "${driveMode.text}. Tap to switch driving controls."
+        driveMode.isEnabled = !loadingProfile && !cal && !imuCal && !comparing
         device.isEnabled = !locked || board.ended || (comparing && displayTrial == null)
         device.alpha = if (device.isEnabled) 1f else .45f
-        val shownCourse = board.replay?.trace?.layout ?: layout
+        val shownCourse = board.replay?.trace?.layout ?: if (tiltDriving) CourseLayout.TILT else layout
         course.text = shownCourse.label + "  ⇄"
         course.contentDescription = "${shownCourse.label} course. Switch difficulty before starting"
         for (option in listOf(hand, course)) {
-            option.isEnabled = !locked
-            option.alpha = if (locked) .52f else 1f
+            option.isEnabled = !locked && !tiltDriving
+            option.alpha = if (option.isEnabled) 1f else .52f
         }
-        assist.isEnabled = !locked || (overview && summary != null)
+        assist.isEnabled = !tiltDriving && (!locked || (overview && summary != null))
         assist.alpha = if (assist.isEnabled) 1f else .72f
         assist.setTextColor(if (overview && summary != null) Palette.LIME else Palette.TEXT)
         assist.text = when {
@@ -376,13 +419,14 @@ class MainActivity : Activity() {
             overview -> "Compare results  ›"
             displayTrial != null -> "Display check"
             comparing -> "Replay"
+            tiltDriving -> "Tilt drive"
             filtered -> "${mode.label} · $level%"
             else -> "Assist off · Raw"
         }
         assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap for ${nextMode().label}."
         board.keepScreenOn = !loadingProfile && locked && !board.ended && (!cal || pad.held)
-        pad.isEnabled = !loadingProfile && !comparing && !imuCal && !board.ended && fitting == null
-        val showPad = if (overview) View.GONE else View.VISIBLE
+        pad.isEnabled = (cal || !tiltDriving) && !loadingProfile && !comparing && !imuCal && !board.ended && fitting == null
+        val showPad = if (overview || (tiltDriving && !cal)) View.GONE else View.VISIBLE
         if (padFrame.visibility != showPad) {
             padFrame.visibility = showPad
             bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
@@ -391,7 +435,7 @@ class MainActivity : Activity() {
         guide.isEnabled = !loadingProfile && !comparing && !imuCal
         guide.alpha = if (guide.isEnabled) 1f else .45f
         tiltGuide.text = if (imuCal) "Cancel tilt" else "Calibrate tilt"
-        tiltGuide.isEnabled = !loadingProfile && !comparing && !cal && !board.drive.started
+        tiltGuide.isEnabled = !loadingProfile && !comparing && !cal && (!board.drive.started || tiltDriving)
         tiltGuide.alpha = if (tiltGuide.isEnabled) 1f else .45f
         replay.isEnabled = !loadingProfile && !cal && displayTrial == null
         replay.alpha = if (replay.isEnabled) 1f else .45f
@@ -417,6 +461,7 @@ class MainActivity : Activity() {
         hint.text = when {
             cal -> "Lift to pause"
             imuCal -> "Use Cancel tilt to stop setup"
+            tiltDriving -> "Tilt left and right to steer"
             board.drive.started -> "Lift to stop"
             profile == null -> "Calibrate for personal steering"
             else -> "Tap assist to change steering"
@@ -429,6 +474,7 @@ class MainActivity : Activity() {
             displayTrial != null -> "Warm-up  ·  30 s"
             comparing -> "Horizontal input  ·  2 s"
             livePaths -> if (runProfile != null) "Live paths · Full strength" else "Calibrate to add the model"
+            board.drive.started && tiltDriving -> if (tiltProfile == null) "Tilt steering · Standard mapping" else "Tilt steering · Personalized mapping"
             board.drive.started -> "Reset to change assist"
             retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
             mode == SteeringMode.FUSION -> "Experimental · Touch fallback"
@@ -447,6 +493,8 @@ class MainActivity : Activity() {
 
     private fun resetDrive() {
         cancelTiltCalibration()
+        smoothTilt = 0f
+        lastTiltFrame = 0L
         if (displayTrial != null) {
             board.onFrameDrawn = null
             metrics.stop()
@@ -469,6 +517,7 @@ class MainActivity : Activity() {
         pad.target = null
         pad.demo = null
         pad.assisted = null
+        if (active && tiltDriving) tilt.start()
         refreshControls()
         schedule()
     }
@@ -548,6 +597,7 @@ class MainActivity : Activity() {
 
     /** Independent setup for host games that map device tilt to a steering axis. */
     private fun startTiltCalibration() {
+        if (board.drive.started && tiltDriving) resetDrive()
         if (board.drive.started || board.calibration != null || board.replay != null || fitting != null) return
         tilt.stop()
         tiltCalibration = TiltCalibration()
@@ -569,7 +619,9 @@ class MainActivity : Activity() {
         board.tiltPrompt = null
         board.tiltProgress = 0L
         board.tiltRollDegrees = null
+        if (tiltDriving && active) tilt.start()
         refreshControls()
+        schedule()
         message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
     }
 
@@ -580,6 +632,7 @@ class MainActivity : Activity() {
         board.tiltPrompt = null
         board.tiltProgress = 0L
         board.tiltRollDegrees = null
+        if (tiltDriving && active) tilt.start()
         val result = fitTilt(calibration.samples)
         val message = when (result) {
             is TiltFitResult.Success -> {
@@ -589,6 +642,7 @@ class MainActivity : Activity() {
             is TiltFitResult.Retry -> result.reason
         }
         refreshControls()
+        schedule()
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
@@ -621,6 +675,7 @@ class MainActivity : Activity() {
     }
 
     private fun onSample(t: Long, stick: Stick, event: Contact) {
+        if (tiltDriving && board.calibration == null) return
         if (!active || board.ended || board.replay != null || fitting != null) return
         val cal = board.calibration
         if (!collecting) {
@@ -996,6 +1051,8 @@ class MainActivity : Activity() {
         val cal = board.calibration
         val run = board.drive
         val comparison = board.replay
+        if (tiltDriving && cal == null && comparison == null) recordTiltDrive(now)
+        if (tiltDriving && cal == null && comparison == null && !run.started) schedule()
         board.held = pad.held
         when {
             fitting != null -> return
@@ -1048,6 +1105,7 @@ class MainActivity : Activity() {
         super.onResume()
         metrics.requestRefresh(fastRefresh, preferredHz)
         active = true
+        if (tiltDriving) tilt.start()
         if (preservingForExport) {
             board.replay?.let { replayStart = SystemClock.uptimeMillis() - it.positionMs }
             preservingForExport = false
@@ -1062,12 +1120,14 @@ class MainActivity : Activity() {
         reportDialog?.dismiss()
         cancelTiltCalibration()
         pad.cancel()
+        tilt.stop()
         stopCollection()
         active = false
         board.keepScreenOn = false
         board.removeCallbacks(frame)
         tracing = false
         if (!preservingForExport && (board.replay != null || board.drive.started || fitting != null)) resetDrive()
+        tilt.stop()
         super.onPause()
     }
 

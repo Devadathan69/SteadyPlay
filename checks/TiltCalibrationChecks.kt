@@ -1,6 +1,8 @@
 package dev.steadyplay
 
 import dev.steadyplay.tilt.*
+import dev.steadyplay.course.Course
+import dev.steadyplay.course.CourseLayout
 import kotlin.math.sin
 
 object TiltCalibrationChecks {
@@ -20,6 +22,9 @@ object TiltCalibrationChecks {
     }
 
     fun runAll() {
+        val straight = Course(CourseLayout.TILT)
+        straight.advanceTo(4000L, 0f, -.58f)
+        check(straight.finished && straight.x == Course.START_X) { "Neutral tilt must reach the straight goal" }
         val result = fitTilt(capture())
         check(result is TiltFitResult.Success) { "Expected usable tilt setup, got $result" }
         val profile = result.profile

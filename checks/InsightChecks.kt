@@ -89,7 +89,7 @@ object InsightChecks {
     }
 
     private fun checkTutorials() {
-        for (layout in CourseLayout.entries) {
+        for (layout in listOf(CourseLayout.SWITCHBACK, CourseLayout.PRECISION)) {
             val trace = Trace.tutorial(layout)
             fun replay(step: Long): ReplayInsights {
                 val lanes = listOf(Lane(Raw(), layout), Lane(OneEuro(), layout))

@@ -36,7 +36,7 @@ class Board(context: Context) : View(context) {
             moveTo(Course.START_X, Course.START_Y)
             lineTo(Course.START_X, Course.TURN_Y)
             for (gate in layout.gates) if (gate.vertical) lineTo(gate.x, gate.y)
-            lineTo(Course.GOAL_X, Course.TURN_Y)
+            lineTo(layout.goalX, Course.TURN_Y)
         }
     }
     private val surface = LinearGradient(0f, 0f, 980f, 510f,
@@ -270,12 +270,12 @@ class Board(context: Context) : View(context) {
             label(c, mark, markX - 8f, markY + 9f, 25f, color, true)
         }
         fill(0x223FF7C0)
-        c.drawCircle(Course.GOAL_X, Course.TURN_Y, 55f, ink)
+        c.drawCircle(layout.goalX, Course.TURN_Y, 55f, ink)
         line(Palette.LIME, 4f)
-        c.drawCircle(Course.GOAL_X, Course.TURN_Y, Course.GOAL_RADIUS, ink)
+        c.drawCircle(layout.goalX, Course.TURN_Y, Course.GOAL_RADIUS, ink)
         for (i in 0..3) for (j in 0..3) {
             fill(if ((i + j) % 2 == 0) Palette.TEXT else Palette.DARK)
-            val x = Course.GOAL_X - 20 + i * 10
+            val x = layout.goalX - 20 + i * 10
             val y = Course.TURN_Y - 20 + j * 10
             c.drawRect(x, y, x + 10, y + 10, ink)
         }
