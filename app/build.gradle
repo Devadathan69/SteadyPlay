@@ -10,8 +10,8 @@ android {
         minSdk 26
         targetSdk 36
         testInstrumentationRunner 'dev.steadyplay.qa.SmokeRunner'
-        versionCode 8
-        versionName '0.5.1-demo'
+        versionCode 9
+        versionName '0.5.1'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
