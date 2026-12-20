@@ -78,6 +78,8 @@ class LabActivity : Activity() {
     private var training = ""
     private var busy = false
     private var atHome = true
+    private var moreTests = false
+    private val guidedSetup get() = intent.getStringExtra(EXTRA_ENTRY) == Entry.CALIBRATE.name
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,7 +119,7 @@ class LabActivity : Activity() {
         val p = profile ?: return
         val slot = fittedRotation ?: return
         if (!canShare || slot != rotation()) return
-        action("Use for this play session") {
+        action("Use for this play session",primary = true) {
             if (slot != rotation()) return@action
             val bytes = ProfileCodec.encode(StoredProfile(p, Grip.LEFT, slot)) ?: return@action
             setResult(RESULT_OK, Intent().putExtra(EXTRA_TOUCH, bytes))
@@ -148,8 +150,8 @@ class LabActivity : Activity() {
         return item
     }
 
-    private fun LinearLayout.action(label: String, primary: Boolean = false, choose: () -> Unit) {
-        addView(Button(context).apply {
+    private fun LinearLayout.action(label: String, primary: Boolean = false, choose: () -> Unit): Button {
+        val button = Button(context).apply {
             text = label; isAllCaps = false; textSize = 15f
             minHeight = dp(48); gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setPadding(dp(14),dp(9),dp(14),dp(9))
@@ -158,7 +160,9 @@ class LabActivity : Activity() {
                 setColor(if (primary) LIME else 0xff233039.toInt()); cornerRadius = dp(13).toFloat()
             },null)
             setOnClickListener { choose() }
-        },LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(9) })
+        }
+        addView(button,LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(9) })
+        return button
     }
 
     private fun clear() {
@@ -171,31 +175,31 @@ class LabActivity : Activity() {
     private fun home(message: String? = null) {
         clear(); atHome = true; first = null
         column(1f).apply {
-            line("SteadyPlay Lab",26,TEXT)
-            line(message ?: "Compare steering responses on this phone. Recordings stay in memory.")
+            line("Steering lab",26,TEXT)
+            line(message ?: "Try a short drive to see how much the stick moves while you hold or turn.")
             if (offer) {
                 line("Your last two holds were less steady. Try more help next round?",15,CYAN)
                 action("Review assistance") { settings() }
             }
             action("Precision trial  ·  10 s", true) { run(Task.TRIAL) }
-            action("Free practice and live metrics") { run(Task.PRACTICE) }
-            if (selected === Response.raw) action("Choose a response for live comparison") { settings() }
-            else action("Live pair  ·  Raw vs ${selected.label()}") { live() }
-            if (lastResult.isNotEmpty()) action("Last report") { results(lastResult,lastTask) }
-            if (comparison.isNotEmpty()) action("Compare last replay") { compare() }
+            action(if (moreTests) "Hide extra tests" else "More tests and settings") { moreTests = !moreTests; home() }
+            if (moreTests) {
+                action("Free practice · Move without a timer") { run(Task.PRACTICE) }
+                if (selected === Response.raw) action("Choose assistance for a comparison") { settings() }
+                else action("Live pair · Play once with help and once without") { live() }
+                action("GripSync · Test whether a second tap nudges the stick") { run(Task.GRIP) }
+                action("Response and device settings") { settings() }
+                if (lastResult.isNotEmpty()) action("Last report") { results(lastResult,lastTask) }
+                if (comparison.isNotEmpty()) action("Compare last replay") { compare() }
+                if (training.isNotEmpty()) action("Calibration and intent report") { results(training) }
+            }
             action("Leave lab") { finish() }
         }
         column(1f,true).apply {
             line("Steering: ${selected.label()}",20,TEXT)
-            line("$plan · ${rate.label} sensors · TouchSense ${if (haptic) "on" else "off"}")
-            action("Response and device settings") { settings() }
-            line("Learn your grip",17,LIME)
-            line(if (canShare) "After calibration, choose whether to use your left-hand touch fit in Rover and Range Lab for this screen rotation. It stays in memory for this play session."
-                 else "Lab profiles last until you leave. Other games keep their own profiles.",14)
+            line(if (canShare) "Follow the ring to teach the joystick how you hold and turn." else "Lab profiles last until you leave.",14)
             action(if (profile == null) "Calibrate  ·  30 s" else "Recalibrate  ·  30 s") { run(Task.CALIBRATE) }
-            action("AutoTune  ·  9.6 s") { run(Task.VALIDATE) }
-            action("GripSync  ·  10 s") { run(Task.GRIP) }
-            if (training.isNotEmpty()) action("Calibration and intent report") { results(training) }
+            action("AutoTune · Find a steering strength for this test") { run(Task.VALIDATE) }
             shareAction()
         }
     }
@@ -212,6 +216,7 @@ class LabActivity : Activity() {
         column(1f).apply {
             line("Steering response",23,TEXT)
             line("Now using ${selected.label()}. Changes apply to the next run.")
+            line("Raw follows your thumb exactly. Standard smooths small wobbles. Personal uses your setup. Higher strength means more smoothing.",14)
             for (option in choices().distinctBy { it.label() }) action(option.label(),option.label()==selected.label()) {
                 selected = option; offer = false; home()
             }
@@ -231,7 +236,7 @@ class LabActivity : Activity() {
                 rate = SensorRate.entries[(rate.ordinal+1)%SensorRate.entries.size]; settings()
             }
             action("TouchSense: ${if (haptic) "on" else "off"}") { haptic = !haptic; settings() }
-            line("Tap to cycle. Ultra requests the highest same-resolution mode. Heat can lower the request.",14)
+            line("Performance changes the requested display speed. Sensors sets how often the phone measures motion. TouchSense adds vibration cues.",14)
             action("Done",true) { home() }
         }
     }
@@ -247,7 +252,7 @@ class LabActivity : Activity() {
         val captureRotation = rotation()
         val device = UltraSession(this,plan,rate)
         lateinit var metrics: TextView
-        val view = TrialView(this,task,response,device,haptic,{ metrics.text = it }) { recording,report ->
+        val view = TrialView(this,task,response,device,haptic,{ if (metrics.visibility == View.VISIBLE) metrics.text = it }) { recording,report ->
             if (recording == null) home("Trial stopped. Keep your steering thumb down until the timer ends.")
             else process(task, recording, report, response, paired, captureRotation)
         }
@@ -257,9 +262,18 @@ class LabActivity : Activity() {
             line(if (paired) "Live ${if (first == null) 1 else 2}/2: ${response.label()}" else task.title,20,TEXT)
             line(task.instruction,14)
             action(if (task == Task.PRACTICE) "Finish practice" else "Cancel") {
-                if (task == Task.PRACTICE) results("${response.label()}\n${view.metrics()}") else home()
+                if (task == Task.PRACTICE) results("${response.label()}\n${view.metrics()}") else if (guidedSetup) finish() else home()
             }
-            metrics = line("Measuring…",13,CYAN)
+            if (task == Task.PRACTICE || task == Task.TRIAL) {
+                lateinit var toggle: Button
+                toggle = action("Show live numbers") {
+                    val show = metrics.visibility != View.VISIBLE
+                    metrics.visibility = if (show) View.VISIBLE else View.GONE
+                    if (show) metrics.text = view.metrics()
+                    toggle.text = if (show) "Hide live numbers" else "Show live numbers"
+                }
+            }
+            metrics = line("",13,CYAN).apply { visibility = View.GONE }
         }
         device.start()
     }
@@ -395,15 +409,42 @@ class LabActivity : Activity() {
 
     private fun results(text: String, task: Task? = null) {
         clear(); lastResult = text; lastTask = task
+        if (guidedSetup && task == Task.CALIBRATE) {
+            val ready = text.startsWith("Personal response ready") && canShare && fittedRotation == rotation()
+            column(1f).apply {
+                line(if (ready) "Your steering is ready" else "Try setup again",24,TEXT)
+                line(if (ready) "Play with the same left thumb and hold the phone the same way. This setup lasts for this play session."
+                    else text.lineSequence().first(),16)
+                if (ready) shareAction() else action("Try again",true) { run(Task.CALIBRATE) }
+                action(if (ready) "Leave without using this setup" else "Back to home") { finish() }
+            }
+            return
+        }
         column(.68f).apply {
             line(task?.title ?: "Session report",24,TEXT)
-            line(text,15)
+            val first = text.lineSequence().first()
+            val brief = when {
+                task == Task.CALIBRATE && first.startsWith("Personal response ready") -> "Your steering setup is ready."
+                task == Task.TRIAL && first.startsWith("Same input") -> "Drive finished. Compare paths to see how each mode handled your turns."
+                else -> first
+            }
+            line(brief,17)
+            if (text != brief) {
+                lateinit var details: TextView
+                lateinit var toggle: Button
+                toggle = action("Show details") {
+                    val show = details.visibility != View.VISIBLE
+                    details.visibility = if (show) View.VISIBLE else View.GONE
+                    toggle.text = if (show) "Hide details" else "Show details"
+                }
+                details = line(text,15).apply { visibility = View.GONE }
+            }
         }
         column(.32f,true).apply {
             if (task == Task.TRIAL && text.startsWith("Same input")) action("Compare paths") { compare() }
             if (task == Task.CALIBRATE && canShare && fittedRotation == rotation()) {
                 shareAction()
-                line("Only fitted touch settings go to Rover and Range Lab. Recordings, motion and taps stay here. Nothing is saved to disk.",14)
+                line("Use this setup in both games with the same hand and phone rotation.",14)
             }
             action("Back to lab",true) { home() }
             if (task == Task.CALIBRATE && profile != null) action("Run AutoTune") { run(Task.VALIDATE) }
@@ -419,7 +460,7 @@ class LabActivity : Activity() {
     override fun onBackPressed() = back()
 
     private fun back() {
-        if (atHome || busy) finish() else if (viewingComparison && lastTask == Task.TRIAL) results(lastResult,lastTask) else home()
+        if (guidedSetup || atHome || busy) finish() else if (viewingComparison && lastTask == Task.TRIAL) results(lastResult,lastTask) else home()
     }
 
     override fun onPause() {

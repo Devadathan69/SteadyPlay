@@ -10,7 +10,7 @@ and the engine and drive from `RangeLab/Android/core/src/main/kotlin/dev/steadyp
 It depends on root `:core` for filtering and replay metrics and `:ultra` for CSV export.
 Each new round starts in Personalized mode at 75% if the user explicitly shared a Lab touch fit for
 the left grip and current display rotation. Otherwise it starts in Raw. Flipping to reverse landscape
-starts a fresh round and rechecks compatibility. **In-game controls** sets the mode and strength locally; closing the panel
+starts a fresh round and rechecks compatibility. **Steering** sets the mode and strength locally; **Resume play**
 returns to play, and **Exit to SteadyPlay** or system Back returns to the calling activity.
 
 The separate portable APK has its own `RangeActivity` in `RangeLab/Android/portable/src/main/kotlin`.

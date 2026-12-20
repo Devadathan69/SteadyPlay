@@ -31,7 +31,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private val frozen get() = s[27] > 0f
     private val laneCount get() = s[28].toInt()
     private val hasMovement get() = s[29] > 0f
-    private var showPaths = true
+    private var showPaths = link != null
     private var active = false
     private var linked = false
     private var panel = false
@@ -198,9 +198,11 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
             Key.SLIDER -> Unit
             Key.CAL -> {
                 engine.cancel()
+                local = false
                 confirm = true
             }
             Key.START, Key.RESET -> {
+                local = false
                 confirm = false
                 hits = 0
                 hitUntil = 0L
@@ -373,6 +375,14 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     }
 
     private fun Canvas.header() {
+        if (link == null) {
+            if (calibrating) button(Key.RESET, "Cancel setup", w - 135, 14f, 121f)
+            else {
+                button(Key.PANEL,"Steering",w - 110,14f,96f)
+                if (s[19] > 0f) button(Key.REPLAY,"Replay drive",w - 229,14f,113f,tint = if (frozen) lime else 0)
+            }
+            return
+        }
         val fallback = requested == 2 && !calibrated && level > 0
         val dot = if (fallback) gold else if (linked) lime else muted
         box(14f, 12f, 174f, 44f)
@@ -436,7 +446,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         if (frozen) {
             box(cx - 160, cy - 47, 320f, 94f)
             label("Drive complete", cx, cy - 13, 20f, lime, true, bold)
-            label("Replay to compare or Reset for another run", cx, cy + 16, 13f, white, true)
+            label(if (link == null) "Replay your drive, or open Steering to start again." else "Replay to compare or Reset for another run", cx, cy + 16, 13f, white, true)
             if (!showPaths && hasMovement) button(Key.EXPORT, "Save CSV", cx - 65, cy + 53, 130f)
             return
         }
@@ -457,16 +467,18 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         drawCircle(fireX, fireY - 7, 10f, brush(fireInk, 1.5f))
         drawCircle(fireX, fireY - 7, 4f, brush(fireInk))
         label("FIRE", fireX, fireY + 14, 11f, fireInk, true, bold)
-        box(cx - 118, h - 42, 236f, 30f)
-        val tenths = (s[8] * 10).toInt()
-        label("" + tenths / 10 + "." + tenths % 10 + " s", cx - 84, h - 27, 12f, cyan, true, bold)
-        label("Door hits  " + s[9].toInt(), cx - 4, h - 27, 12f, white, true)
-        label("Targets  $hits", cx + 79, h - 27, 12f, lime, true)
-        track(cx - 112, h - 12, 224f, s[8] / 30, cyan)
+        if (link != null || showPaths) {
+            box(cx - 118, h - 42, 236f, 30f)
+            val tenths = (s[8] * 10).toInt()
+            label("" + tenths / 10 + "." + tenths % 10 + " s", cx - 84, h - 27, 12f, cyan, true, bold)
+            label("Door hits  " + s[9].toInt(), cx - 4, h - 27, 12f, white, true)
+            label("Targets  $hits", cx + 79, h - 27, 12f, lime, true)
+            track(cx - 112, h - 12, 224f, s[8] / 30, cyan)
+        }
         if (s[8] < 2f && !(showPaths && hasMovement)) {
             val message = when (s[15].toInt()) {
                 3, 4 -> engine.cue()
-                else -> "Move left   /   Look right   /   Pass the door, then turn right"
+                else -> "Go through the doorway, then turn right."
             }
             box(cx - 176, 66f, 352f, 30f)
             label(message, cx, 81f, 12f, if (s[15] == 4f) gold else white, true, limit = 333f)
@@ -476,10 +488,10 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private fun Canvas.settings() {
         drawColor(0x9C02101E.toInt())
         val x = w / 2 - 193
-        val y = h / 2 - 127
-        box(x, y, 386f, 254f)
-        label("In-game controls", x + 20, y + 27, 20f, white, font = bold)
-        label(if (link == null) "ON THIS DEVICE" else "COMPANION OFFLINE", x + 239, y + 27, 11f, muted)
+        val y = h / 2 - if (link == null) 152 else 127
+        box(x, y, 386f, if (link == null) 306f else 254f)
+        label("Steering", x + 20, y + 27, 20f, white, font = bold)
+        if (link != null) label("COMPANION OFFLINE", x + 239, y + 27, 11f, muted)
         val keys = listOf(Key.RAW, Key.STANDARD, Key.PERSONAL)
         for (i in 0..2) {
             button(keys[i], if (i == 0) "Assist off" else names[i], x + 20 + 117 * i, y + 52,
@@ -492,12 +504,19 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         buttons[Key.SLIDER] = RectF(left, y + 125, left + length, y + 165)
         track(left, y + 143, length, level / 100f, cyan)
         drawCircle(left + length * level / 100f, y + 145, 10f, brush(white))
-        val status = if (requested == 2 && !calibrated && level > 0)
-            "Standard applied. Calibrate for Personalized." else "Applied   /   " + appliedText()
+        val status = when {
+            requested == 0 || level == 0 -> "No smoothing. The stick follows your thumb exactly."
+            requested == 1 -> "Standard smooths small wobbles. More strength means more help."
+            !calibrated -> "Standard is on. Set up your grip to use Personalized."
+            else -> "Personalized uses the way you held and moved during setup."
+        }
         label(status, x + 20, y + 177, 13f, if (requested == 2 && !calibrated) gold else white)
         if (link == null) {
-            button(Key.LEAVE, "Exit to SteadyPlay", x + 20, y + 197, 166f)
-            button(Key.CLOSE, "Return to range", x + 192, y + 197, 174f, tint = lime)
+            button(Key.CAL, "Set up grip", x + 20, y + 193, 112f)
+            button(Key.PATHS, if (showPaths) "Hide paths" else "Show paths", x + 137, y + 193, 112f)
+            button(Key.RESET, "Restart drive", x + 254, y + 193, 112f)
+            button(Key.LEAVE, "Exit to SteadyPlay", x + 20, y + 250, 166f)
+            button(Key.CLOSE, "Resume play", x + 192, y + 250, 174f, tint = lime)
         } else button(Key.CLOSE, "Return to range", x + 20, y + 197, 346f, tint = lime)
     }
 

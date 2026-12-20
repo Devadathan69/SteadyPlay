@@ -1,13 +1,16 @@
 <resources>
     <string name="home_name">SteadyPlay</string>
-    <string name="home_title">Play space</string>
-    <string name="home_range">Range Lab</string>
-    <string name="home_range_copy">Move through the bay and compare how each steering mode handles the same run.</string>
-    <string name="home_play">Play Range Lab</string>
-    <string name="home_tools">Steering tools</string>
+    <string name="home_range">Practice range</string>
+    <string name="home_range_copy">Steer through the doorway with your left thumb. Swipe on the right to look around.</string>
+    <string name="home_play">Play</string>
+    <string name="home_setup">Set up steering</string>
+    <string name="home_setup_copy">Optional · Follow a ring for 30 seconds to fit the joystick to your thumb.</string>
+    <string name="home_ready">Personal steering ready for the same left-hand grip and screen rotation.</string>
+    <string name="home_more">More options</string>
+    <string name="home_less">Hide options</string>
     <string name="home_lab">Steering lab</string>
-    <string name="home_lab_copy">Calibrate your grip, run AutoTune, and inspect device timing.</string>
+    <string name="home_lab_copy">Try different amounts of help and compare the results.</string>
     <string name="home_rover">Rover course</string>
-    <string name="home_rover_copy">Drive through five gates and replay your steering paths.</string>
-    <string name="home_clear_session">Clear shared steering profile</string>
+    <string name="home_rover_copy">Drive a rover through five gates and replay your route.</string>
+    <string name="home_clear_session">Forget this session’s steering setup</string>
 </resources>

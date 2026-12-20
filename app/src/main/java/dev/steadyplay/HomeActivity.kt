@@ -24,6 +24,8 @@ import kotlin.math.roundToInt
 /** The single public entry point. All destinations run inside this task and application. */
 class HomeActivity : Activity() {
     private lateinit var session: Button
+    private lateinit var note: TextView
+    private var expanded = false
     private val labRequest = 3401
     private fun dp(n: Int) = (n * resources.displayMetrics.density).roundToInt()
     private fun row(top: Int = 0) = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(top) }
@@ -58,7 +60,6 @@ class HomeActivity : Activity() {
         brand.addView(ImageView(this).apply { setImageResource(R.drawable.steering_mark); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }, LinearLayout.LayoutParams(dp(29), dp(29)))
         brand.addView(label(R.string.home_name, 20f, Palette.TEXT, "sans-serif-medium"), LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(9) })
         body.addView(brand, row())
-        body.addView(label(R.string.home_title, 38f, Palette.TEXT, "sans-serif-black").apply { letterSpacing = -.035f; heading(this) }, row(if (wide) 18 else 25))
 
         val sections = LinearLayout(this).apply { orientation = if (wide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL }
         body.addView(sections, row(14))
@@ -78,9 +79,8 @@ class HomeActivity : Activity() {
 
         val tools = column()
         sections.addView(tools, if (wide) LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = dp(26) } else row(24))
-        tools.addView(label(R.string.home_tools, 21f, Palette.TEXT, "sans-serif-medium").apply { heading(this) }, row())
-        fun destination(name: Int, description: Int, open: () -> Unit) {
-            val action = Button(this).apply {
+        fun LinearLayout.destination(name: Int, description: Int, open: () -> Unit) {
+            val action = Button(this@HomeActivity).apply {
                 val title = getString(name); val copy = getString(description)
                 text = android.text.SpannableString("$title\n$copy").apply {
                     setSpan(android.text.style.StyleSpan(Typeface.BOLD), 0, title.length, 0)
@@ -94,20 +94,34 @@ class HomeActivity : Activity() {
                 setCompoundDrawablesRelativeWithIntrinsicBounds(0,0,R.drawable.home_chevron,0); compoundDrawablePadding = dp(12)
                 setOnClickListener { open() }
             }
-            tools.addView(action, row()); tools.addView(View(this).apply { setBackgroundColor(0xff26343b.toInt()) },LinearLayout.LayoutParams(-1,dp(1)))
+            addView(action, row()); addView(View(this@HomeActivity).apply { setBackgroundColor(0xff26343b.toInt()) },LinearLayout.LayoutParams(-1,dp(1)))
         }
-        destination(R.string.home_lab, R.string.home_lab_copy) { openLab() }
-        destination(R.string.home_rover, R.string.home_rover_copy) { startActivity(Intent(this, MainActivity::class.java)) }
+        tools.destination(R.string.home_setup, R.string.home_setup_copy) { openLab(LabActivity.Entry.CALIBRATE) }
+        note = label(R.string.home_ready,14f,Palette.CYAN)
+        tools.addView(note,row(8))
+        val extras = column()
+        expanded = state?.getBoolean("expanded") ?: false
+        val more = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            isAllCaps = false; minHeight = dp(48); setTextColor(Palette.MUTED)
+            setText(if (expanded) R.string.home_less else R.string.home_more)
+            setOnClickListener {
+                expanded = !expanded; extras.visibility = if (expanded) View.VISIBLE else View.GONE
+                setText(if (expanded) R.string.home_less else R.string.home_more)
+            }
+        }
+        tools.addView(more,row()); tools.addView(extras,row()); extras.visibility = if (expanded) View.VISIBLE else View.GONE
+        extras.destination(R.string.home_lab, R.string.home_lab_copy) { openLab() }
+        extras.destination(R.string.home_rover, R.string.home_rover_copy) { startActivity(Intent(this, MainActivity::class.java)) }
         session = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
             setText(R.string.home_clear_session); isAllCaps = false; minHeight = dp(48)
             setTextColor(Palette.CYAN); setOnClickListener { PlaySession.clear(); refreshSession() }
         }
-        tools.addView(session, row(6)); refreshSession()
+        extras.addView(session, row(6)); refreshSession()
         setContentView(viewport)
     }
 
     @Suppress("DEPRECATION")
-    private fun openLab() = startActivityForResult(LabActivity.sharedIntent(this, saved = PlaySession.touch), labRequest)
+    private fun openLab(entry: LabActivity.Entry = LabActivity.Entry.HOME) = startActivityForResult(LabActivity.sharedIntent(this, entry, PlaySession.touch), labRequest)
 
     @Deprecated("Native activity results avoid an AndroidX dependency")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -117,7 +131,12 @@ class HomeActivity : Activity() {
         }
     }
 
-    private fun refreshSession() { session.visibility = if (PlaySession.touch == null) View.GONE else View.VISIBLE }
+    private fun refreshSession() {
+        session.visibility = if (PlaySession.touch == null) View.GONE else View.VISIBLE
+        note.visibility = session.visibility
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); outState.putBoolean("expanded", expanded) }
 
     override fun onResume() { super.onResume(); refreshSession() }
     override fun onDestroy() { if (isFinishing) PlaySession.clear(); super.onDestroy() }

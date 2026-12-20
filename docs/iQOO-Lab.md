@@ -1,6 +1,6 @@
 # SteadyPlay Lab · iQOO 16
 
-On the unified branch, open **SteadyPlay → Steering lab**. The lab runs inside the `dev.steadyplay` app and processes only its own controls. The optional game adapter is documented in `ultra/README.md`.
+Open **SteadyPlay → More options → Steering lab** for tests, or **Set up steering** on the home screen for calibration alone. The lab runs inside the `dev.steadyplay` app and processes only its own controls. The optional game adapter is documented in `ultra/README.md`.
 
 ## Build and install
 
@@ -24,7 +24,7 @@ Expect `LAB_PASS`. Synthetic input tests routing and scoring, not the hardware o
 
 ## Demo sequence
 
-1. Open **Response and device settings**. Cycle Performance to Ultra. Start **Free practice**. Use the left stick; cyan is raw and lime is the selected response. The smaller copy stays visible above your second thumb. Scroll the right panel for live measurements. Finish to review or copy the report.
+1. Open **More tests and settings → Response and device settings**. Cycle Performance to Ultra. Start **Free practice**. Use the left stick; cyan is raw and lime is the selected response. Tap **Show live numbers** for measurements. Finish to review or copy the report.
 2. **Calibrate** for 30 contact seconds, including the slow and fast sweeps. Lift to pause. Use the same grip for later tasks. A successful fit selects Personal. The CPU intent experiment is reported separately from steering; it compares a temporal CNN with a logistic baseline on withheld cue tails. Cue agreement measures this recording only.
 3. **AutoTune** uses another 9.6 seconds. Follow three repetitions of up, a small right nudge, then a right turn. Keep contact. Raw must demonstrate all corrections. A candidate needs at least two repeat wins, ≥10% and ≥0.002 absolute spread reduction, ≤35 ms added delay and bounded tracking error. Motion must also outperform touch at the same strength. Raw can win. An invalid run keeps the previous setting.
 4. **GripSync**: hold up, then use the other thumb for about 12 separate pad taps. Allow at least 250 ms between taps. The model needs a consistent, small, motion-supported displacement, including on three withheld usable taps. It is a separate selectable response; select it in settings for live practice. Missing sensors or no measurable disturbance are valid reasons to skip it.

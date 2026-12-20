@@ -51,7 +51,7 @@ class LabChecks : Instrumentation() {
     private fun click(text: String) = await(text) { all ->
         all.filterIsInstance<Button>().firstOrNull { it.text.startsWith(text) }?.performClick() == true
     }
-    private fun see(text: String) = await(text) { all -> all.filterIsInstance<TextView>().any { text in it.text } }
+    private fun see(text: String) = await(text) { all -> all.filterIsInstance<TextView>().any { it.isShown && text in it.text } }
     private fun gesture(duration: Long, goal: (Long) -> Stick) = await("stick") { all ->
         val v = all.firstOrNull { it is TrialView && it.width > 0 } ?: return@await false
         val r = minOf(v.width*.263f,v.height*.324f)
@@ -91,13 +91,14 @@ class LabChecks : Instrumentation() {
             open(LabActivity.sharedIntent(caller))
             click("Calibrate")
             gesture(30000) { Calibration.cueAt(it).target(it%5000) }
-            see("Personal response ready")
+            see("Your steering setup is ready")
             click("Run AutoTune")
             gesture(9600,AutoTune::target)
             see("Selected ")
             click("Back to lab")
             click("Precision trial")
             gesture(10000,PrecisionTrial::target)
+            click("Show details")
             see("Same input replay")
             see("(AutoTune)")
             see("Secondary presses 9")
@@ -109,6 +110,7 @@ class LabChecks : Instrumentation() {
             }
             see("8.000 s")
             click("Back to lab")
+            click("More tests and settings")
             click("Response and device settings")
             click("Standard 100%")
             click("Live pair")

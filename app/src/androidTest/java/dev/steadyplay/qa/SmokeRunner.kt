@@ -162,8 +162,8 @@ class SmokeRunner : Instrumentation() {
         val clear = targetContext.getString(dev.steadyplay.R.string.home_clear_session)
         await { host is HomeActivity && host.hasWindowFocus() && action(clear)?.visibility == View.GONE }
 
-        clickOn(HomeActivity::class.java, "Steering lab")
-        clickOn(LabActivity::class.java, "Calibrate")
+        ui { check(action("Steering lab")?.isShown == false && action("Rover course")?.isShown == false) }
+        clickOn(HomeActivity::class.java, "Set up steering")
         stage = "synthetic Lab calibration"
         fun trial() = controls().singleOrNull { it.contentDescription?.startsWith("Follow the ring for six cues") == true }
         await { trial()?.let { it.width > 0 && it.height > 0 } == true }
@@ -191,6 +191,7 @@ class SmokeRunner : Instrumentation() {
         ui { check(PlaySession.touch == null) { "Lab shared the fit before the player chose to" } }
         clickOn(LabActivity::class.java, share)
         stage = "Home received Lab result"
+        clickOn(HomeActivity::class.java, "More options")
         await { host is HomeActivity && host.hasWindowFocus() && action(clear)?.isShown == true }
         val fit = ui {
             val record = checkNotNull(PlaySession.touch)

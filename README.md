@@ -1,14 +1,29 @@
 # SteadyPlay
 
-SteadyPlay is an offline Android prototype for players who find it difficult to hold a touchscreen joystick steady. **Install one APK and open SteadyPlay.** Its Play space includes a playable Range Lab, the steering lab and the original rover course. Each processes only the app’s own controls.
+SteadyPlay helps players who find it difficult to hold a touchscreen joystick steady. **Open SteadyPlay and tap Play.** Practice offline in the range; setup is optional. The app processes only its own controls.
 
-**Unified demo · 0.5.0-demo.** Build `:app:assembleDebug` for the finals APK. The older releases predate this launcher.
+**Unified demo · 0.5.1-demo.** Build `:app:assembleDebug` for the finals APK.
 
 ## One-phone demo
 
-1. Open **SteadyPlay → Play Range Lab**. Use the in-game controls to change steering response and strength. The embedded game uses the native OpenGL ES 3 renderer. No second app, overlay access, Unity installation or network connection is needed.
-2. Return to **Play space → Steering lab** to calibrate, run AutoTune, view raw versus assisted input or check device performance. After a successful fit, choose **Use for this play session** to share the fit with the left stick in the same display rotation. The shared fit stays in memory. Choose **Clear shared steering profile** on the home screen to remove it.
-3. Open **Rover course** for the original five-gate driving and replay demo. Its **Device** menu retains separate, opt-in profile storage. Experimental motion and GripSync fits are not shared between screens.
+1. **Play** opens the practice range. Move with your left thumb, swipe on the right to look, and steer through the doorway. Tap **Steering** if you want help: **Assist off** follows your thumb exactly, **Standard** smooths small wobbles without setup, and **Personalized** uses a fitted profile. **Strength** controls how much smoothing is applied.
+2. **Set up steering** opens a guided 30-second exercise. Follow the ring with your left thumb, then tap **Use for this play session**. Return to **Play** holding the phone the same way. The shared profile stays in memory.
+3. **More options** contains **Steering lab** for tests and **Rover course** for a five-gate driving game. If a setup has been shared, **Forget this session’s steering setup** removes it. The rover's separate saved profiles are managed in its **Device** menu.
+
+### Optional controls
+
+| Where | Option | What it does |
+|---|---|---|
+| Range | Set up grip | Fit the stick inside this game. Starting a new calibration clears this drive. |
+| Range | Show paths / Hide paths | Toggle the map that compares steering modes. |
+| Range | Restart drive / Replay drive | Start over, or watch the drive you just recorded. |
+| Range | Save CSV | Export the movement recording as a spreadsheet file. |
+| Lab | Precision trial | Follow a ten-second course, then compare how each mode handled the same input. |
+| Lab | Calibrate / AutoTune | Teach the lab your grip, or try a short test to choose a strength for lab trials. |
+| Lab → More tests and settings | Free practice / Live pair | Try the stick without a timer, or play the same task twice with different assistance. |
+| Lab → More tests and settings | GripSync | Test whether a tap with your other thumb nudges the joystick. |
+| Lab → Response and device settings | Performance / Sensors / TouchSense | Request a display speed, choose how often to sample phone motion, or turn vibration cues on or off. |
+| Lab | Show live numbers / Show details | Reveal measurements during practice or the precision trial, or read a full result after a lab test. |
 
 [Development notes](docs/Release-0.3.0.md) · [Team plan](docs/SteadyPlay-Implementation-Plan.md) · [Filter handoff](docs/Touch-Filter-Handoff.md) · [Game SDK preview](docs/SDK.md)
 

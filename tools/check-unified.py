@@ -119,10 +119,10 @@ def check(serial, apk):
     focused(HOME)
     print('  Single MAIN/LAUNCHER → HomeActivity', flush=True)
 
-    open_from_home('Play Range Lab', RANGE)
+    open_from_home('Play', RANGE)
     accept_fullscreen_tip()
     back_to_home(RANGE)
-    open_from_home('Play Range Lab', RANGE)
+    open_from_home('Play', RANGE)
     root = accept_fullscreen_tip()
     if any('OpenGL ES 3.0' in n.get('text', '') for n in root.iter('node')):
         raise RuntimeError('Range Lab requires an emulator with OpenGL ES 3.0')
@@ -131,14 +131,22 @@ def check(serial, apk):
     if width <= height:
         raise RuntimeError(f'expected the landscape game window, saw {width}×{height}')
     # RangeHud draws these two buttons on its canvas; use its logical viewport units.
-    unit = min(width / 620, height / 360)
-    tap(right - 312 * unit, top + 34 * unit)  # In-game controls
+    # The native HUD mirrors display-cutout insets so both thumbs keep the same space.
+    cut = re.search(r'mDisplayCutout=DisplayCutout\{insets=Rect\((\d+), (\d+) - (\d+), (\d+)\)',
+                    shell('dumpsys', 'window', 'displays'))
+    l, t, r, b = map(int, cut.groups()) if cut else (0, 0, 0, 0)
+    side, cap = max(l, r), max(t, b)
+    unit = min((width - 2*side) / 620, (height - 2*cap) / 360)
+    tap(right - side - 62 * unit, top + cap + 34 * unit)  # Steering
     time.sleep(.3)
     focused(RANGE)
-    tap((right + left) / 2 - 90 * unit, (bottom + top) / 2 + 90 * unit)  # Exit to SteadyPlay
+    tap((right + left) / 2 - 90 * unit, (bottom + top) / 2 + 118 * unit)  # Exit to SteadyPlay
     focused(HOME)
     print('  In-game controls → Exit to SteadyPlay → HomeActivity', flush=True)
 
+    open_from_home('Set up steering', PACKAGE + '.iqoolab.LabActivity')
+    back_to_home(PACKAGE + '.iqoolab.LabActivity')
+    open_from_home('More options', HOME)
     for label, activity in [('Steering lab', PACKAGE + '.iqoolab.LabActivity'),
                             ('Rover course', PACKAGE + '.MainActivity')]:
         open_from_home(label, activity)
