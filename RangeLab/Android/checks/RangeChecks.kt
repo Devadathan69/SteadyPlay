@@ -27,6 +27,17 @@ object RangeChecks {
         calibrate { ms, p, c -> capture.record(ms, p, c) }
         check(capture.hasCoverage())
         val profile = (fit(capture.samples) as FitResult.Success).profile
+        for (rotation in listOf(1, 3)) {
+            val game = RangeEngine(profile, rotation)
+            val ready = game.tick(0)
+            check(ready[16] == 1f && ready[17] == 2f && ready[18] == 75f && ready[28] == 3f)
+            game.input(4, 0, 0, 0, 0f, .8f)
+            game.input(4, 0, 2, 100, 0f, 0f)
+            check(game.replay(2))
+        }
+        val fresh = RangeEngine(null, 3).tick(0)
+        check(fresh[16] == 0f && fresh[17] == 0f && fresh[28] == 2f)
+        println("PASS  A startup fit enables Personalized play and replay; an unmatched fresh round is Raw")
         val record = StoredProfile(profile, Grip.LEFT, 1)
         val encoded = Base64.getEncoder().encodeToString(checkNotNull(ProfileCodec.encode(record)))
         var count = 0

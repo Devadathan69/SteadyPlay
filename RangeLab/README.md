@@ -25,7 +25,8 @@ With USB debugging already authorized on Windows, run these from the RangeLab di
 | Component | Responsibility |
 | --- | --- |
 | Android/app | Kotlin Companion launcher, original rover, user consent, bound service and one tightly bounded overlay |
-| Android/core | UnityBridge and SteadyPlay filters plus RangeEngine, movement ownership, calibration, live comparison and replay |
+| ../core | Canonical SteadyPlay Kotlin sources, including UnityBridge, calibration and filters |
+| Android/core | RangeEngine, movement ownership, live comparison and replay; builds the Range sources and shared core into one `core.jar` for Unity |
 | Android/gamebridge | Explicit foreground binding and acknowledgements over Android Messenger |
 | Unity | Unity 6.3 LTS, URP, ARM64 IL2CPP, runtime arena, manual raycast, blaster, Android touch and HUD |
 | Android/portable | Android OpenGL ES test renderer used for early phone checks, same game application ID as Unity |
@@ -35,6 +36,8 @@ The project has two install slots. Building the native test renderer replaces th
 ## Build and verify
 
 Use Unity 6000.3.27f2 with Android Build Support, SDK/NDK and OpenJDK. The Android modules use Java 17 or a compatible JDK, Android platform and build tools 36, Gradle 9.4.1 and AGP 9.1.1. Set ANDROID_HOME and JAVA_HOME. The PowerShell helpers include this machine's paths as defaults. Keep the demo key outside the repository. Passing the same -KeyDir for both builds allows updates. The key is for this demo only.
+
+Run these commands from `RangeLab` inside the full SteadyPlay checkout. The Android build reads shared sources from the sibling `core` directory.
 
 ```powershell
 .\Tools\Build.ps1 -Renderer Unity
@@ -57,7 +60,11 @@ In the editor, choose **Range Lab → Build Android APK**. It recreates the gene
 .\Tools\Test-Phone.ps1 -VerifyOnly
 ```
 
-The editor intermediate is not the delivery APK. Install only the two filenames listed at the top. **Builds/Build.txt** identifies the renderer and signing certificate. **Builds/SHA256SUMS.txt** covers installable files. **Builds/SOURCE_SHA256.txt** identifies the locally built source snapshot. Code and APK checks do not establish device latency or accessibility benefit.
+The editor intermediate is not the delivery APK. Install only the two filenames listed at the top. **Builds/Build.txt** identifies the renderer and signing certificate. **Builds/SHA256SUMS.txt** covers installable files. Code and APK checks do not establish device latency or accessibility benefit.
+
+**Source provenance.** `Source-Revision.ps1` writes `Builds/SOURCE_SHA256_v2.txt` with repository-relative paths. It records the shared Kotlin files used by Range (excluding `dev/steadyplay/lab`), RangeLab Android and Unity inputs, build tools, and RangeLab documentation. `-Verify` compares the current checkout to that manifest without replacing it. Keep the manifest with the APK hashes for each build.
+
+The 154-file `Builds/SOURCE_SHA256.txt` fingerprint in `QA.md` identifies the tested December 2026 build, before shared-core deduplication. The v2 script leaves that manifest intact; verify a historical build with its original checkout and script.
 
 ## Phone checks and recording
 

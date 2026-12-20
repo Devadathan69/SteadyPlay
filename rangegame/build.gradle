@@ -1,0 +1,21 @@
+apply plugin: 'com.android.library'
+
+android {
+    namespace = 'dev.steadyplay.rangegame'
+    compileSdk 36
+    defaultConfig { minSdk 26 }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    sourceSets.main {
+        // portable/src/main/kotlin is the separate APK's signed-companion host.
+        kotlin.srcDir rootProject.file('RangeLab/Android/portable/src/main/java')
+        kotlin.srcDir rootProject.file('RangeLab/Android/core/src/main/kotlin/dev/steadyplay/range')
+    }
+}
+
+dependencies {
+    implementation project(':core')
+    implementation project(':ultra') // Shared Android document picker for movement CSVs.
+}

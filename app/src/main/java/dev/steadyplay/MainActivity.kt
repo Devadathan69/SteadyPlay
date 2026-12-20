@@ -19,6 +19,7 @@ import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
 import dev.steadyplay.performance.DeviceMetrics
 import dev.steadyplay.performance.MovementExport
+import dev.steadyplay.ultra.PlaySession
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -631,6 +632,15 @@ class MainActivity : Activity() {
         clearSession()
         val key = currentSlot()
         slot = key
+        val shared = if (intent.getBooleanExtra("dev.steadyplay.qa.ISOLATED", false)) null
+            else PlaySession.matching(key.grip, key.rotation)
+        if (shared != null) {
+            loadingProfile = false
+            profile = shared
+            mode = SteeringMode.PERSONALIZED
+            resetDrive()
+            return
+        }
         val generation = loadGeneration
         preferences.load(key) { restored ->
             if (isDestroyed || isFinishing || generation != loadGeneration || key != slot) return@load
@@ -653,6 +663,7 @@ class MainActivity : Activity() {
     private fun saveCurrentIfEnabled() {
         val key = slot ?: return
         val current = profile ?: return
+        if (current === PlaySession.matching(key.grip, key.rotation)) return // Shared only for this play session.
         preferences.save(key, current) { success ->
             if (key != slot || current !== profile || !preferences.remember || isDestroyed) return@save
             savedTouch = success
@@ -689,6 +700,7 @@ class MainActivity : Activity() {
             detail(if (all) "This turns off saving, clears the current session and removes profiles for both hands and all orientations."
                 else "This removes the current hand and orientation profile and clears this run. You can calibrate again.")
             action(if (all) "Turn off and erase all" else "Confirm deletion") {
+                if (all || PlaySession.matching(key.grip, key.rotation) != null) PlaySession.clear()
                 clearSession()
                 val done: (Boolean) -> Unit = { ok ->
                     val message = when {
@@ -720,6 +732,7 @@ class MainActivity : Activity() {
             heading("Touch profile")
             val side = if (preferences.right) "Right hand" else "Left hand"
             detail("$side  ·  " + if (preferences.remember) "Local saving enabled" else "Session only")
+            if (session != null && session === PlaySession.touch?.profile) detail("Using your shared lab fit for this play session only.")
             if (session == null) {
                 detail("Follow the six calibration cues to enable personalized steering. Choose your hand and orientation first.")
             } else {

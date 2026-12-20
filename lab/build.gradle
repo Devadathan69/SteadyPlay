@@ -1,14 +1,10 @@
-plugins { id 'com.android.application' }
+apply plugin: 'com.android.library'
 
 android {
     namespace = 'dev.steadyplay.iqoolab'
     compileSdk 36
     defaultConfig {
-        applicationId 'dev.steadyplay.iqoolab'
         minSdk 26
-        targetSdk 36
-        versionCode 1
-        versionName '0.1'
         testInstrumentationRunner 'dev.steadyplay.iqoolab.LabChecks'
     }
     compileOptions {
@@ -17,4 +13,7 @@ android {
     }
 }
 
-dependencies { implementation project(':ultra') }
+dependencies {
+    api project(':core') // StoredProfile is part of the optional host handoff.
+    implementation project(':ultra')
+}

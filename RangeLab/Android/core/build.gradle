@@ -5,6 +5,11 @@ kotlin {
 }
 
 sourceSets {
+    main {
+        // Unity consumes one core.jar containing the shared SDK and the local Range engine.
+        kotlin.srcDir project.file('../../../core/src/main/kotlin')
+        kotlin.exclude 'dev/steadyplay/lab/**'
+    }
     verification {
         kotlin.srcDir rootProject.file('checks')
         compileClasspath += sourceSets.main.output

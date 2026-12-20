@@ -1,6 +1,8 @@
 package dev.steadyplay.rangelab
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -8,23 +10,37 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import dev.steadyplay.performance.MovementExport
-import dev.steadyplay.range.CompanionLink
+import dev.steadyplay.filter.Profile
+import dev.steadyplay.performance.MovementSnapshot
+import dev.steadyplay.range.RangeEngine
 
-/** Optional native demo host. All gesture ownership, simulation and acknowledgements stay on main. */
-class RangeActivity : Activity() {
+/** Shared native game window. Only the separately installed renderer supplies a companion link. */
+abstract class RangeHostActivity : Activity() {
     private lateinit var bay: BayView
     private lateinit var hud: RangeHud
-    private lateinit var link: CompanionLink
     private var resumed = false
+
+    internal open fun companionControls(): CompanionControls? = null
+    protected open fun initialProfile(rotation: Int): Profile? = null
+    @Suppress("DEPRECATION")
+    protected fun displayRotation(): Int = windowManager.defaultDisplay.rotation
+    protected abstract fun saveMovement(snapshot: MovementSnapshot?)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (getSystemService(ActivityManager::class.java).deviceConfigurationInfo.reqGlEsVersion < 0x30000) {
+            AlertDialog.Builder(this).setTitle("Range Lab")
+                .setMessage("Range Lab needs OpenGL ES 3.0 on this device.")
+                .setPositiveButton("Go back") { _, _ -> finish() }
+                .setOnCancelListener { finish() }.show()
+            return
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
-        link = CompanionLink(this)
         bay = BayView(this)
-        hud = RangeHud(this, bay, link) { MovementExport.save(this, it, "steadyplay-range-lab.csv") }
+        val rotation = displayRotation()
+        val engine = RangeEngine(initialProfile(rotation), rotation)
+        hud = RangeHud(this, bay, engine, companionControls(), ::saveMovement, ::finish)
         setContentView(FrameLayout(this).apply {
             addView(bay)
             addView(hud)
@@ -60,6 +76,7 @@ class RangeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (!::bay.isInitialized) return
         bay.onResume()
         resumed = true
         syncFocus()
@@ -72,13 +89,10 @@ class RangeActivity : Activity() {
 
     override fun onPause() {
         resumed = false
-        syncFocus()
-        bay.onPause()
+        if (::bay.isInitialized) {
+            syncFocus()
+            bay.onPause()
+        }
         super.onPause()
-    }
-
-    override fun onDestroy() {
-        link.dispose()
-        super.onDestroy()
     }
 }

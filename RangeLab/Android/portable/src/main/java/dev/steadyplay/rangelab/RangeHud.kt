@@ -8,15 +8,22 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
 import dev.steadyplay.performance.MovementSnapshot
-import dev.steadyplay.range.CompanionLink
 import dev.steadyplay.range.RangeEngine
 import kotlin.math.*
 
+/** Implemented only in the standalone APK; the embedded game uses its own controls. */
+internal interface CompanionControls {
+    fun resume()
+    fun pause()
+    fun poll(): IntArray
+    fun acknowledge(sequence: Int, mode: Int, strength: Int, calibrated: Boolean)
+}
+
 /** Owns its Activity's touchscreen only. The companion never receives these events. */
-internal class RangeHud(context: Context, private val bay: BayView, private val link: CompanionLink,
-                        private val saveMovement: (MovementSnapshot?) -> Unit) :
+internal class RangeHud(context: Context, private val bay: BayView, private val engine: RangeEngine,
+                        private val link: CompanionControls?,
+                        private val saveMovement: (MovementSnapshot?) -> Unit, private val leave: () -> Unit) :
     View(context), Choreographer.FrameCallback {
-    private val engine = RangeEngine()
     private var s = engine.tick(0L)
     private val calibrating get() = s[15].toInt() in 1..2
     private val replaying get() = s[13] >= 0f
@@ -32,8 +39,8 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private var confirm = false
     private var sequence = -1
     private var ack = -1
-    private var requested = 0
-    private var level = 75
+    private var requested = s[17].toInt()
+    private var level = if (requested == 0) 75 else s[18].toInt()
     private val names = listOf("Raw", "Standard", "Personalized")
     private val pathNames = listOf("Raw", "One Euro", "Model")
     private var clock = 0L
@@ -44,7 +51,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private var nextScore = 0L
 
     private enum class Key { PANEL, CLOSE, RAW, STANDARD, PERSONAL, SLIDER, CAL, START, CANCEL,
-        RESET, REPLAY, STOP, POV_RAW, POV_STANDARD, POV_PERSONAL, PATHS, EXPORT }
+        RESET, REPLAY, STOP, POV_RAW, POV_STANDARD, POV_PERSONAL, PATHS, EXPORT, LEAVE }
     private val buttons = LinkedHashMap<Key, RectF>()
     private var pressed: Key? = null
     private var menuPointer = -1
@@ -65,12 +72,18 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         if (value == active) return
         active = value
         if (active) {
-            link.resume()
+            link?.resume()
             Choreographer.getInstance().postFrameCallback(this)
         } else {
             Choreographer.getInstance().removeFrameCallback(this)
-            link.pause()
-            resetConnection()
+            if (link != null) {
+                link.pause()
+                resetConnection()
+            } else {
+                // Dropping focus releases all pointers, but a local settings choice survives.
+                forgetTouches()
+                engine.cancel()
+            }
         }
     }
 
@@ -98,7 +111,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
 
     // Check before input as well as rendering, so the first gesture after a disconnect is Raw.
     private fun syncConnection() {
-        val offer = link.poll()
+        val offer = link?.poll() ?: return
         if (offer[0] == 0) {
             if (linked) resetConnection()
             return
@@ -135,7 +148,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         val strength = s[18].toInt()
         val value = actual + 4 * strength + (if (calibrated) 512 else 0)
         if (linked && value != ack) {
-            link.acknowledge(sequence, actual, strength, calibrated)
+            link?.acknowledge(sequence, actual, strength, calibrated)
             ack = value
         }
         val speed = if (calibrating) 0f else hypot(s[4], s[5])
@@ -202,6 +215,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
                 }
             }
             Key.STOP -> engine.stopReplay()
+            Key.LEAVE -> leave()
             Key.PATHS, Key.EXPORT -> Unit
         }
     }
@@ -363,7 +377,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         val dot = if (fallback) gold else if (linked) lime else muted
         box(14f, 12f, 174f, 44f)
         drawCircle(27f, 25f, 3f, brush(dot))
-        val state = if (linked) "LINKED" else "OFFLINE"
+        val state = if (link == null) "LOCAL" else if (linked) "LINKED" else "OFFLINE"
         label(if (fallback) "CALIBRATE FIRST  /  $state" else "RANGE LAB   /   $state", 36f, 25f, 10f, dot, limit = 145f)
         label(appliedText(), 24f, 42f, 14f, white, font = bold)
         if (calibrating) {
@@ -465,7 +479,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         val y = h / 2 - 127
         box(x, y, 386f, 254f)
         label("In-game controls", x + 20, y + 27, 20f, white, font = bold)
-        label("COMPANION OFFLINE", x + 239, y + 27, 11f, muted)
+        label(if (link == null) "ON THIS DEVICE" else "COMPANION OFFLINE", x + 239, y + 27, 11f, muted)
         val keys = listOf(Key.RAW, Key.STANDARD, Key.PERSONAL)
         for (i in 0..2) {
             button(keys[i], if (i == 0) "Assist off" else names[i], x + 20 + 117 * i, y + 52,
@@ -481,7 +495,10 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         val status = if (requested == 2 && !calibrated && level > 0)
             "Standard applied. Calibrate for Personalized." else "Applied   /   " + appliedText()
         label(status, x + 20, y + 177, 13f, if (requested == 2 && !calibrated) gold else white)
-        button(Key.CLOSE, "Return to range", x + 20, y + 197, 346f, tint = lime)
+        if (link == null) {
+            button(Key.LEAVE, "Exit to SteadyPlay", x + 20, y + 197, 166f)
+            button(Key.CLOSE, "Return to range", x + 192, y + 197, 174f, tint = lime)
+        } else button(Key.CLOSE, "Return to range", x + 20, y + 197, 346f, tint = lime)
     }
 
     private fun Canvas.calibrationPrompt() {

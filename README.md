@@ -1,14 +1,20 @@
 # SteadyPlay
 
-SteadyPlay is an offline Android prototype for players who find it difficult to hold a touchscreen joystick steady. In an original rover game, the same input can drive several steering filters side by side. The app handles its own joystick only.
+SteadyPlay is an offline Android prototype for players who find it difficult to hold a touchscreen joystick steady. **Install one APK and open SteadyPlay.** Its Play space includes a playable Range Lab, the steering lab and the original rover course. Each processes only the app’s own controls.
 
-**v0.3.0 in development, 18 December 2026.** Build from this checkout for the features below. The [earlier published v0.2.0 APK](https://github.com/Devadathan69/SteadyPlay/releases/tag/v0.2.0) predates these changes. A source version does not establish a signed release or a successful device test.
+**Unified demo · 0.5.0-demo.** Build `:app:assembleDebug` for the finals APK. The older releases predate this launcher.
+
+## One-phone demo
+
+1. Open **SteadyPlay → Play Range Lab**. Use the in-game controls to change steering response and strength. The embedded game uses the native OpenGL ES 3 renderer. No second app, overlay access, Unity installation or network connection is needed.
+2. Return to **Play space → Steering lab** to calibrate, run AutoTune, view raw versus assisted input or check device performance. After a successful fit, choose **Use for this play session** to share the fit with the left stick in the same display rotation. The shared fit stays in memory. Choose **Clear shared steering profile** on the home screen to remove it.
+3. Open **Rover course** for the original five-gate driving and replay demo. Its **Device** menu retains separate, opt-in profile storage. Experimental motion and GripSync fits are not shared between screens.
 
 [Development notes](docs/Release-0.3.0.md) · [Team plan](docs/SteadyPlay-Implementation-Plan.md) · [Filter handoff](docs/Touch-Filter-Handoff.md) · [Game SDK preview](docs/SDK.md)
 
 ## Range Lab (two-app integration demo)
 
-The separate [Range Lab project](RangeLab/README.md) includes a native SteadyPlay Companion, a Unity URP Android game, and the signed-app session bridge. It demonstrates a Game Space-style overlay for an SDK-enabled game. It does not intercept or modify touch events in unrelated installed games. The original rover remains independently buildable and is the primary submission fallback.
+The separate [Range Lab project](RangeLab/README.md) is the optional external integration example. It includes a native SteadyPlay Companion, a Unity URP Android game and a signed-app session bridge. Use this build only when demonstrating two cooperating apps. Both builds use the same canonical steering core.
 
 - [Build and install both apps](RangeLab/README.md#build-and-verify)
 - [Device and replay QA](RangeLab/QA.md)
@@ -63,7 +69,7 @@ Connect one authorized Android development device, then install and launch the a
 ```powershell
 adb devices
 adb install -r .\app\build\outputs\apk\debug\app-debug.apk
-adb shell am start -n dev.steadyplay/.MainActivity
+adb shell am start -n dev.steadyplay/.HomeActivity
 ```
 
 The debug APK is for testing. Use the same development signing key when installing updates over an existing build. If Android reports a signature conflict, use a separate test device or uninstall the old build only if its local data can be lost. Never put signing keys, player data or local SDK paths in source control.

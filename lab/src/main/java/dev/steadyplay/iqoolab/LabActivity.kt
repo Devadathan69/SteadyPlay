@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,9 +26,33 @@ private fun Evidence.summary() = "Lateral RMS ${lateralRms.f()} · $wallEntries 
     "Turn ${turnMs?.let { "$it ms" } ?: "missed"} · Overshoot ${overshoot?.f() ?: "—"} · Nudge gain ${nudgeGain.f(2)}×\n" +
     if (taps == 0) "No isolated taps scored" else "Kick ${meanKick?.f()} · Recovery ${recoveryMs?.f(0) ?: "—"} ms ($recovered/$taps)"
 
-/** A separate application ID and in-memory profiles keep experiments local to this activity. */
+/** Embedded lab. The caller owns the task; finishing this activity returns to it. */
 @SuppressLint("SetTextI18n")
 class LabActivity : Activity() {
+    enum class Entry { HOME, PRACTICE, PRECISION, CALIBRATE, AUTOTUNE, GRIPSYNC }
+
+    companion object {
+        private const val EXTRA_ENTRY = "dev.steadyplay.iqoolab.ENTRY"
+        private const val EXTRA_SHARE = "dev.steadyplay.iqoolab.SHARE_TOUCH"
+        private const val EXTRA_TOUCH = "dev.steadyplay.iqoolab.LEFT_TOUCH"
+
+        @JvmStatic @JvmOverloads
+        fun intent(context: Context, entry: Entry = Entry.HOME): Intent =
+            Intent(context, LabActivity::class.java).putExtra(EXTRA_ENTRY, entry.name)
+
+        /** Home may pass a left-hand touch fit the player already chose to share for this play session. */
+        @JvmStatic @JvmOverloads
+        fun sharedIntent(context: Context, entry: Entry = Entry.HOME, saved: StoredProfile? = null): Intent =
+            intent(context, entry).putExtra(EXTRA_SHARE, true).apply {
+                saved?.takeIf { it.grip == Grip.LEFT }?.let(ProfileCodec::encode)?.let { putExtra(EXTRA_TOUCH, it) }
+            }
+
+        /** Result of the explicit session share. Keep in memory; apply only to a matching grip and rotation. */
+        @JvmStatic
+        fun returnedTouch(data: Intent?): StoredProfile? = data?.getByteArrayExtra(EXTRA_TOUCH)
+            ?.let(ProfileCodec::decode)?.takeIf { it.grip == Grip.LEFT }
+    }
+
     private val executor = Executors.newSingleThreadExecutor()
     private lateinit var root: LinearLayout
     private var trial: TrialView? = null
@@ -34,6 +60,8 @@ class LabActivity : Activity() {
     private var rate = plan.rate
     private var haptic = false
     private var profile: Profile? = null
+    private var fittedRotation: Int? = null
+    private var canShare = false
     private var motion: MotionProfile? = null
     private var grip: GripModel? = null
     private var tune: Recommendation? = null
@@ -56,13 +84,45 @@ class LabActivity : Activity() {
         root = LinearLayout(this).apply {
             setBackgroundColor(DARK)
             fitsSystemWindows = true
+            // The two-finger trials always place steering on the physical left.
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             isMotionEventSplittingEnabled = false
         }
         setContentView(root)
+        canShare = callingActivity?.packageName == packageName && intent.getBooleanExtra(EXTRA_SHARE, false)
+        if (canShare && savedInstanceState == null) {
+            returnedTouch(intent)?.takeIf { it.rotation == rotation() }?.let {
+                profile = it.profile; selected = Response.personal(it.profile)
+            }
+        }
+        intent.removeExtra(EXTRA_TOUCH) // A recreated activity starts a fresh lab session.
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
-        home()
+        val entry = if (savedInstanceState == null) intent.getStringExtra(EXTRA_ENTRY) else null
+        when (entry) {
+            Entry.PRACTICE.name -> run(Task.PRACTICE)
+            Entry.PRECISION.name -> run(Task.TRIAL)
+            Entry.CALIBRATE.name -> run(Task.CALIBRATE)
+            Entry.AUTOTUNE.name -> run(Task.VALIDATE)
+            Entry.GRIPSYNC.name -> run(Task.GRIP)
+            else -> home()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun rotation() = windowManager.defaultDisplay.rotation
+
+    private fun LinearLayout.shareAction() {
+        val p = profile ?: return
+        val slot = fittedRotation ?: return
+        if (!canShare || slot != rotation()) return
+        action("Use for this play session") {
+            if (slot != rotation()) return@action
+            val bytes = ProfileCodec.encode(StoredProfile(p, Grip.LEFT, slot)) ?: return@action
+            setResult(RESULT_OK, Intent().putExtra(EXTRA_TOUCH, bytes))
+            finish()
+        }
     }
 
     private fun dp(n: Int) = (n*resources.displayMetrics.density).roundToInt()
@@ -123,16 +183,20 @@ class LabActivity : Activity() {
             else action("Live pair  ·  Raw vs ${selected.label()}") { live() }
             if (lastResult.isNotEmpty()) action("Last report") { results(lastResult,lastTask) }
             if (comparison.isNotEmpty()) action("Compare last replay") { compare() }
+            action("Leave lab") { finish() }
         }
         column(1f,true).apply {
             line("Steering: ${selected.label()}",20,TEXT)
             line("$plan · ${rate.label} sensors · TouchSense ${if (haptic) "on" else "off"}")
             action("Response and device settings") { settings() }
             line("Learn your grip",17,LIME)
+            line(if (canShare) "After calibration, choose whether to use your left-hand touch fit in Rover and Range Lab for this screen rotation. It stays in memory for this play session."
+                 else "Lab profiles last until you leave. Other games keep their own profiles.",14)
             action(if (profile == null) "Calibrate  ·  30 s" else "Recalibrate  ·  30 s") { run(Task.CALIBRATE) }
             action("AutoTune  ·  9.6 s") { run(Task.VALIDATE) }
             action("GripSync  ·  10 s") { run(Task.GRIP) }
             if (training.isNotEmpty()) action("Calibration and intent report") { results(training) }
+            shareAction()
         }
     }
 
@@ -180,11 +244,12 @@ class LabActivity : Activity() {
     private fun run(task: Task, response: Response = if (task == Task.PRACTICE || task == Task.TRIAL) selected else Response.raw,
                     paired: Boolean = false) {
         clear()
+        val captureRotation = rotation()
         val device = UltraSession(this,plan,rate)
         lateinit var metrics: TextView
         val view = TrialView(this,task,response,device,haptic,{ metrics.text = it }) { recording,report ->
             if (recording == null) home("Trial stopped. Keep your steering thumb down until the timer ends.")
-            else process(task, recording, report, response, paired)
+            else process(task, recording, report, response, paired, captureRotation)
         }
         trial = view
         root.addView(view,LinearLayout.LayoutParams(0,-1,.62f))
@@ -199,12 +264,12 @@ class LabActivity : Activity() {
         device.start()
     }
 
-    private fun process(task: Task, data: Recording, metrics: String, response: Response, paired: Boolean) {
+    private fun process(task: Task, data: Recording, metrics: String, response: Response, paired: Boolean, captureRotation: Int) {
         clear(); busy = true
         column(1f).line("Analyzing ${task.title.lowercase()} on this phone…",20,TEXT)
         executor.execute {
             val result = when (task) {
-                Task.CALIBRATE -> calibrate(data)
+                Task.CALIBRATE -> calibrate(data, captureRotation)
                 Task.VALIDATE -> validate(data)
                 Task.GRIP -> {
                     val model = GripModel.fit(data.samples,data.taps)
@@ -236,12 +301,13 @@ class LabActivity : Activity() {
         }
     }
 
-    private fun calibrate(data: Recording): String {
+    private fun calibrate(data: Recording, captureRotation: Int): String {
         val cal = data.calibration
         if (!cal.hasCoverage()) return "Not enough coverage. Hold each direction, then follow both sweeps. Previous settings kept."
         val trained = fit(cal.samples)
         if (trained is FitResult.Retry) return "${trained.reason} Previous settings kept."
         profile = (trained as FitResult.Success).profile
+        fittedRotation = captureRotation
         motion = fitMotion(cal.samples)
         tune = null; grip = null; stability = Stability(); offer = false
         selected = Response.personal(trained.profile)
@@ -335,6 +401,10 @@ class LabActivity : Activity() {
         }
         column(.32f,true).apply {
             if (task == Task.TRIAL && text.startsWith("Same input")) action("Compare paths") { compare() }
+            if (task == Task.CALIBRATE && canShare && fittedRotation == rotation()) {
+                shareAction()
+                line("Only fitted touch settings go to Rover and Range Lab. Recordings, motion and taps stay here. Nothing is saved to disk.",14)
+            }
             action("Back to lab",true) { home() }
             if (task == Task.CALIBRATE && profile != null) action("Run AutoTune") { run(Task.VALIDATE) }
             if (task != null) action("Repeat task") { run(task) }

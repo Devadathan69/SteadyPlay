@@ -78,4 +78,4 @@ if ($RunChecks) {
     Write-Host 'Keep SteadyPlay in the foreground until the isolated QA run ends.'
     Invoke-SteadyPlayAdb @('shell', 'am', 'instrument', '-w', 'dev.steadyplay.test/dev.steadyplay.qa.SmokeRunner') 'STEADYPLAY_PASS'
 }
-Invoke-SteadyPlayAdb @('shell', 'am', 'start', '-W', '-n', 'dev.steadyplay/.MainActivity') 'Status:\s+ok'
+Invoke-SteadyPlayAdb @('shell', 'am', 'start', '-W', '-n', 'dev.steadyplay/.HomeActivity') 'Status:\s+ok'

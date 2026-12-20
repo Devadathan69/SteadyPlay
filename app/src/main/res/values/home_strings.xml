@@ -1,0 +1,13 @@
+<resources>
+    <string name="home_name">SteadyPlay</string>
+    <string name="home_title">Play space</string>
+    <string name="home_range">Range Lab</string>
+    <string name="home_range_copy">Move through the bay and compare how each steering mode handles the same run.</string>
+    <string name="home_play">Play Range Lab</string>
+    <string name="home_tools">Steering tools</string>
+    <string name="home_lab">Steering lab</string>
+    <string name="home_lab_copy">Calibrate your grip, run AutoTune, and inspect device timing.</string>
+    <string name="home_rover">Rover course</string>
+    <string name="home_rover_copy">Drive through five gates and replay your steering paths.</string>
+    <string name="home_clear_session">Clear shared steering profile</string>
+</resources>

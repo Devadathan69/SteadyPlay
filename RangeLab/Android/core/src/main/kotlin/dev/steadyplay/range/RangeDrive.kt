@@ -24,10 +24,13 @@ internal const val UP = 2
 internal const val CANCEL = 3
 
 /** Memory-only. Gameplay and calibration use exactly the same left stick, locked to landscape. */
-internal class LocalProfile(val model: Profile) {
-    val encoded = Base64.getEncoder().encodeToString(
-        checkNotNull(ProfileCodec.encode(StoredProfile(model, Grip.LEFT, 1)))
-    )
+internal class LocalProfile private constructor(val model: Profile, val rotation: Int, val encoded: String) {
+    companion object {
+        fun from(model: Profile, rotation: Int): LocalProfile? {
+            val bytes = ProfileCodec.encode(StoredProfile(model, Grip.LEFT, rotation)) ?: return null
+            return LocalProfile(model, rotation, Base64.getEncoder().encodeToString(bytes))
+        }
+    }
 }
 
 internal data class DriveEvent(val time: Long, val id: Int, val kind: Int, val phase: Int,
@@ -73,7 +76,10 @@ internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?, private 
     // Re-seed a strength/mode transition using only the current raw position. No stale low-pass tail.
     fun configure(mode: Int, level: Int, profile: LocalProfile?) {
         bridge.clearProfile()
-        if (mode == 2) check(bridge.useProfile(checkNotNull(profile).encoded, "LEFT", 1))
+        if (mode == 2) {
+            checkNotNull(profile)
+            check(bridge.useProfile(profile.encoded, "LEFT", profile.rotation))
+        }
         strength = if (mode == 0) 0f else level / 100f
         activeMove?.let { bridge.begin(it, time, rawX, rawY, strength) }
     }

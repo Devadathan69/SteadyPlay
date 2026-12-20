@@ -1,20 +1,26 @@
 [CmdletBinding()]
 param([switch]$Verify)
 $ErrorActionPreference='Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$dest=Join-Path $root 'Builds'
-$manifest=Join-Path $dest 'SOURCE_SHA256.txt'
+$range = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent $range
+$dest=Join-Path $range 'Builds'
+# v2 paths are repository-relative. Keep manifests from the standalone build intact.
+$manifest=Join-Path $dest 'SOURCE_SHA256_v2.txt'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
-# Use only input files. Omit generated jars, editor caches, machine paths, signing
-# material and build outputs. Include the Unity scene, URP assets and icon files.
-$relative=@()
-foreach ($folder in @('Android','Unity\Assets','Unity\Packages','Unity\ProjectSettings','Tools')) {
+# Record build inputs and their provenance docs, not generated artifacts or machine state.
+$relative=@('RangeLab/README.md','RangeLab/QA.md','RangeLab/THIRD_PARTY_ASSETS.md')
+$folders=@('RangeLab/Android','RangeLab/Unity/Assets','RangeLab/Unity/Packages',
+    'RangeLab/Unity/ProjectSettings','RangeLab/Tools','RangeLab/Docs','core/src/main/kotlin')
+foreach ($folder in $folders) {
     $relative+=@(Get-ChildItem -LiteralPath (Join-Path $root $folder) -File -Recurse -Force | ForEach-Object {
         $item=$_.FullName.Substring($root.Length+1).Replace('\','/')
-        if ($item -match '^Unity/Assets/Resources/PerformanceTestRun' -or
+        # Match the canonical Kotlin source set used by RangeLab/Android/core/build.gradle.
+        if ($folder -eq 'core/src/main/kotlin' -and
+            ($_.Extension -ne '.kt' -or $item -like 'core/src/main/kotlin/dev/steadyplay/lab/*')) { return }
+        if ($item -match '^RangeLab/Unity/Assets/Resources/PerformanceTestRun' -or
             $item -match '(^|/)(build|\.kotlin|\.gradle|\.git|\.idea|\.vs|UserSettings|__pycache__)(/|$)' -or
             $item -match '(^|/)(local\.properties|\.DS_Store)$|\.(keystore|jks|apk|aab|log|user|tmp|pyc|iml)$' -or
-            $item -match '^Unity/Assets/Plugins/Android/.*\.jar(\.meta)?$') { return }
+            $item -match '^RangeLab/Unity/Assets/Plugins/Android/.*\.jar(\.meta)?$') { return }
         $item
     })
 }

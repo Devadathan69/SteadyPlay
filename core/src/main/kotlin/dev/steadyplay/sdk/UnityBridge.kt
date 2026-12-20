@@ -52,7 +52,10 @@ class UnityBridge {
     }
 
     fun read(ms: Long): FloatArray {
-        val value = stick.read(ms)
+        val value = readStick(ms)
         return floatArrayOf(value.x, -value.y)
     }
+
+    /** Kotlin host view in screen coordinates (positive Y down); [read] returns Unity axes. */
+    fun readStick(ms: Long): Stick = stick.read(ms)
 }

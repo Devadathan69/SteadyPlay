@@ -13,12 +13,12 @@ import kotlin.math.abs
  * JNI façade owned by Range Lab. All public calls are serialized on the Unity game thread.
  * Only the asynchronous fit and signal analysis see immutable snapshots of local measurements.
  */
-class RangeEngine {
+class RangeEngine(initialProfile: Profile? = null, private val rotation: Int = 1) {
     private var requested = 0
     private var requestedStrength = 0
     private var applied = 0
     private var strength = 0
-    private var profile: LocalProfile? = null
+    private var profile = initialProfile?.let { LocalProfile.from(it, rotation) }
     private var cal: Calibration? = null
     private var fitTask: CompletableFuture<FitResult>? = null
     private var status = 0
@@ -37,6 +37,10 @@ class RangeEngine {
     private var running = false
     private var playback: RangeReplay? = null
     private var playbackClock: Long? = null
+
+    init {
+        if (profile != null) configure(2, 75)
+    }
 
     private fun comparisonLanes() = List(if (profile == null) 2 else 3) { RangeLane(it, 100, profile, measure = true) }
 
@@ -201,7 +205,7 @@ class RangeEngine {
         fitTask = null
         val result = runCatching { task.join() }.getOrNull()
         if (result is FitResult.Success) {
-            val record = runCatching { LocalProfile(result.profile) }.getOrNull()
+            val record = LocalProfile.from(result.profile, rotation)
             if (record != null) {
                 profile = record
                 resetComparison()
@@ -289,7 +293,7 @@ class RangeEngine {
         val trace = Trace.tutorial()
         val model = Profile(FitQuality(100, 100, .01, .68), List(5) { 0.0 },
             List(5) { 1.0 }, listOf(2.0, 0.0, .1, -.05, .01), -1.0)
-        val profile = LocalProfile(model)
+        val profile = checkNotNull(LocalProfile.from(model, 1))
         val references = listOf(Raw(), OneEuro(), newLiveFilter(model))
         for ((mode, direct) in references.withIndex()) {
             val bridge = UnityBridge()

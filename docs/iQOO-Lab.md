@@ -1,21 +1,22 @@
 # SteadyPlay Lab · iQOO 16
 
-Open `iqoo/lab` to run the combined prototype. The launcher is **SteadyPlay Lab** (`dev.steadyplay.iqoolab`), separate from the rover, the companion and the game. It only processes its own controls. The optional game adapter is documented in `ultra/README.md`.
+On the unified branch, open **SteadyPlay → Steering lab**. The lab runs inside the `dev.steadyplay` app and processes only its own controls. The optional game adapter is documented in `ultra/README.md`.
 
 ## Build and install
 
 Use JDK 17 and Android SDK 36. Set `ANDROID_HOME` or `sdk.dir` as in the Android prototype. Choose your own device serial from `adb devices`.
 
 ```sh
-./gradlew :core:check :lab:assembleDebug :lab:assembleDebugAndroidTest
-adb -s "$SERIAL" install -r lab/build/outputs/apk/debug/lab-debug.apk
-adb -s "$SERIAL" shell am start -n dev.steadyplay.iqoolab/.LabActivity
+sh gradlew :core:check :app:assembleDebug
+adb -s "$SERIAL" install -r app/build/outputs/apk/debug/app-debug.apk
+adb -s "$SERIAL" shell am start -n dev.steadyplay/.HomeActivity
 ```
 
-To exercise calibration, validation, two-finger input, replay, live pairs and interruption with synthetic contacts on a test device:
+The library's instrumentation is separate from the player APK. To exercise calibration, validation, two-finger input, replay, live pairs and interruption on a dedicated test device:
 
 ```sh
-adb -s "$SERIAL" install -r lab/build/outputs/apk/androidTest/debug/lab-debug-androidTest.apk
+sh gradlew :lab:assembleDebugAndroidTest
+adb -s "$SERIAL" install -r -t lab/build/outputs/apk/androidTest/debug/lab-debug-androidTest.apk
 adb -s "$SERIAL" shell am instrument -w dev.steadyplay.iqoolab.test/dev.steadyplay.iqoolab.LabChecks
 ```
 
@@ -30,7 +31,7 @@ Expect `LAB_PASS`. Synthetic input tests routing and scoring, not the hardware o
 5. **Precision trial**: keep the stick up, manually tap during the cue, nudge and turn. **Compare paths** overlays one response at a time against the same Raw input. Scrub the 5 ms replay grid. Vertical markers are actual tap times. The corridor uses integrated horizontal stick position, not distance in centimetres. The corridor closes at 7 s; turn time starts at 8.3 s. The 200 Hz scoring clock is independent of screen and touch rates.
 6. Use **Live pair** with a non-Raw response. The starting condition alternates after each completed pair. These are separate attempts, so use several pairs and retain misses. Replay isolates filter effects; it cannot measure a person's adaptation to the controls. Session stability uses the first three qualifying raw holds as baseline and offers a settings review after repeated increases. No response is changed mid-round.
 
-Everything is session-local. Losing focus ends a running attempt. Activity destruction clears the session. **Copy report** explicitly copies summary text to the system clipboard. No raw trace files or accounts are required.
+Losing focus ends a running attempt. Leaving the lab discards its raw samples and experimental fits. After calibration, **Use for this play session** returns just the fitted touch parameters for the current left-hand orientation. **Copy report** copies summary text to the system clipboard. No raw trace files or accounts are required.
 
 ## Device measurements
 

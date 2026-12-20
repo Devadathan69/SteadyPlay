@@ -11,8 +11,5 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    // Compile the existing Android adapters without depending on the rover APK.
-    sourceSets.main.kotlin.srcDirs('../app/src/main/java/dev/steadyplay/capture',
-                                   '../app/src/main/java/dev/steadyplay/performance')
 }
 dependencies { api project(':core') }

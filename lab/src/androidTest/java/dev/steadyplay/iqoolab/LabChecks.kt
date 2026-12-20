@@ -7,9 +7,22 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.*
 import android.widget.*
+import dev.steadyplay.filter.StoredProfile
 import dev.steadyplay.input.*
 import dev.steadyplay.lab.*
 import kotlin.math.sin
+
+/** Only present in the library instrumentation APK. */
+class LabCaller : Activity() {
+    var touch: StoredProfile? = null
+    var code: Int? = null
+
+    @Deprecated("Activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 1) { touch = LabActivity.returnedTouch(data); code = resultCode }
+    }
+}
 
 /** In-process synthetic contacts. This exercises routing, fitting and replay, not device rates. */
 class LabChecks : Instrumentation() {
@@ -67,7 +80,15 @@ class LabChecks : Instrumentation() {
 
     override fun onStart() {
         val failure = runCatching {
-            host = startActivitySync(Intent(targetContext,LabActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            val caller = startActivitySync(Intent(targetContext,LabCaller::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as LabCaller
+            fun open(intent: Intent) {
+                val monitor = addMonitor(LabActivity::class.java.name, null, false)
+                try {
+                    runOnMainSync { caller.code = null; caller.startActivityForResult(intent, 1) }
+                    host = checkNotNull(waitForMonitorWithTimeout(monitor, 15000)) { "Lab did not open" }
+                } finally { removeMonitor(monitor) }
+            }
+            open(LabActivity.sharedIntent(caller))
             click("Calibrate")
             gesture(30000) { Calibration.cueAt(it).target(it%5000) }
             see("Personal response ready")
@@ -88,6 +109,8 @@ class LabChecks : Instrumentation() {
             }
             see("8.000 s")
             click("Back to lab")
+            click("Response and device settings")
+            click("Standard 100%")
             click("Live pair")
             gesture(10000,PrecisionTrial::target)
             click("Start second run")
@@ -97,7 +120,28 @@ class LabChecks : Instrumentation() {
             click("GripSync")
             gesture(500) { Stick.ZERO }
             see("Trial stopped")
-            runOnMainSync { host.finish() }
+            click("Use for this play session")
+            host = caller
+            await("fitted touch result") { caller.code == Activity.RESULT_OK && caller.touch != null }
+            val fitted = checkNotNull(caller.touch)
+            open(LabActivity.sharedIntent(caller, saved = fitted))
+            see("Steering: Personal 100%")
+            click("Leave lab")
+            host = caller
+            await("ordinary leave returns no profile") { caller.code == Activity.RESULT_CANCELED && caller.touch == null }
+            open(LabActivity.sharedIntent(caller, saved = fitted.copy(rotation = (fitted.rotation+1)%4)))
+            see("Steering: Standard 100%")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            host = caller
+            await("mismatched slot ignored") { caller.code == Activity.RESULT_CANCELED }
+            open(LabActivity.intent(caller, LabActivity.Entry.PRACTICE))
+            see("Finish practice")
+            sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            see("Lab profiles last until you leave")
+            click("Leave lab")
+            host = caller
+            await("returned to caller") { caller.code == Activity.RESULT_CANCELED && caller.touch == null }
+            runOnMainSync { caller.finish() }
         }.exceptionOrNull()
         finish(if (failure == null) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply {
             putString("stream",failure?.stackTraceToString() ?: "LAB_PASS")

@@ -15,10 +15,15 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.SeekBar
+import android.widget.TextView
 import dev.steadyplay.Board
 import dev.steadyplay.ComparisonPlot
 import dev.steadyplay.Joystick
+import dev.steadyplay.HomeActivity
 import dev.steadyplay.MainActivity
+import dev.steadyplay.iqoolab.LabActivity
+import dev.steadyplay.ultra.PlaySession
+import dev.steadyplay.profile.PlayerSettings
 import dev.steadyplay.course.Course
 import dev.steadyplay.course.CourseLayout
 import dev.steadyplay.filter.FitQuality
@@ -34,6 +39,7 @@ import java.util.concurrent.Callable
 import java.util.concurrent.FutureTask
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
  * Device smoke checks with no accessibility service, screen capture permission,
@@ -47,9 +53,12 @@ class SmokeRunner : Instrumentation() {
     private lateinit var pad: Joystick
     private lateinit var slider: SeekBar
     private var stage = "launch"
+    private var handoffOnly = false
+    private lateinit var host: Activity
 
     override fun callActivityOnResume(activity: Activity) {
         super.callActivityOnResume(activity)
+        if (handoffOnly) host = activity // Home may be recreated across Lab's orientation change.
         if (activity is MainActivity) {
             this.activity = activity
             root = activity.findViewById(android.R.id.content)
@@ -61,11 +70,16 @@ class SmokeRunner : Instrumentation() {
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
+        handoffOnly = arguments?.getString("sessionHandoff") == "true"
         start()
     }
 
     override fun onStart() {
         val error = runCatching {
+            if (handoffOnly) {
+                try { sessionHandoff() } finally { ui { PlaySession.clear() } }
+                return@runCatching
+            }
             stage = "isolated test settings"
             check(targetContext.getSharedPreferences("qa-player", Context.MODE_PRIVATE).edit().clear().commit())
             profileFiles()
@@ -130,6 +144,89 @@ class SmokeRunner : Instrumentation() {
     private fun click(prefix: String) = ui {
         val view = button(prefix)
         check(view.isEnabled && view.performClick()) { "Button unavailable: " + prefix }
+    }
+
+    private fun sessionHandoff() {
+        fun controls() = views(host.findViewById(android.R.id.content))
+        fun action(prefix: String) = controls().filterIsInstance<Button>()
+            .singleOrNull { it.text.startsWith(prefix) }
+        fun clickOn(type: Class<out Activity>, prefix: String) {
+            stage = "${type.simpleName}: $prefix"
+            await(15000) { type.isInstance(host) && host.hasWindowFocus() &&
+                action(prefix)?.let { it.isShown && it.isEnabled && it.performClick() } == true }
+        }
+        stage = "empty play session"
+        ui { PlaySession.clear() }
+        startActivitySync(Intent(targetContext, HomeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        val clear = targetContext.getString(dev.steadyplay.R.string.home_clear_session)
+        await { host is HomeActivity && host.hasWindowFocus() && action(clear)?.visibility == View.GONE }
+
+        clickOn(HomeActivity::class.java, "Steering lab")
+        clickOn(LabActivity::class.java, "Calibrate")
+        stage = "synthetic Lab calibration"
+        fun trial() = controls().singleOrNull { it.contentDescription?.startsWith("Follow the ring for six cues") == true }
+        await { trial()?.let { it.width > 0 && it.height > 0 } == true }
+        val rotation = ui {
+            val view = checkNotNull(trial())
+            val r = minOf(view.width * .263f, view.height * .324f)
+            val start = SystemClock.uptimeMillis() - Calibration.TOTAL_MS
+            // Six complete cues in event time, using the same left well as the native Lab checks.
+            for (ms in 0L..Calibration.TOTAL_MS step 10) {
+                val goal = Calibration.cueAt(ms).target(ms % Calibration.PHASE_MS)
+                val phase = when (ms) {
+                    0L -> MotionEvent.ACTION_DOWN
+                    Calibration.TOTAL_MS -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val event = MotionEvent.obtain(start, start + ms, phase,
+                    view.width * .332f + r * (goal.x + .018f * sin(ms * .06f)), view.height * .545f + r * goal.y, 0)
+                try { check(view.dispatchTouchEvent(event)) } finally { event.recycle() }
+            }
+            checkNotNull(view.display).rotation
+        }
+        stage = "Lab fit ready for explicit sharing"
+        val share = "Use for this play session"
+        await(30000) { action(share)?.isShown == true }
+        ui { check(PlaySession.touch == null) { "Lab shared the fit before the player chose to" } }
+        clickOn(LabActivity::class.java, share)
+        stage = "Home received Lab result"
+        await { host is HomeActivity && host.hasWindowFocus() && action(clear)?.isShown == true }
+        val fit = ui {
+            val record = checkNotNull(PlaySession.touch)
+            check(record.grip == Grip.LEFT && record.rotation == rotation)
+            check(PlaySession.matching(Grip.LEFT, rotation) === record.profile)
+            check(PlaySession.matching(Grip.RIGHT, rotation) == null)
+            check(PlaySession.matching(Grip.LEFT, (rotation + 1) % 4) == null)
+            record
+        }
+        clickOn(HomeActivity::class.java, "Steering lab")
+        stage = "Lab reopened with Home's fitted profile"
+        await { host is LabActivity && controls().filterIsInstance<TextView>().any { it.text == "Steering: Personal 100%" } }
+        clickOn(LabActivity::class.java, "Leave lab")
+        await { host is HomeActivity && host.hasWindowFocus() }
+        ui { check(PlaySession.touch === fit) { "Cancelled Lab visit replaced the shared fit" } }
+        clickOn(HomeActivity::class.java, clear)
+        ui { check(PlaySession.touch == null && action(clear)?.visibility == View.GONE) }
+        pass("Lab share result, grip/rotation matching, cancelled visit and Home clear action")
+
+        // Lab forces landscape; Rover follows Home's display. Seed this emulator's actual
+        // Rover slot with the fitted synthetic model without modifying player preferences.
+        ui {
+            val grip = if (PlayerSettings(targetContext).right) Grip.RIGHT else Grip.LEFT
+            PlaySession.share(fit.copy(grip = grip, rotation = checkNotNull(host.window.decorView.display).rotation))
+        }
+        clickOn(HomeActivity::class.java, "Rover course")
+        stage = "Rover imported in-memory fit"
+        await { host is MainActivity && host.hasWindowFocus() && board.usingFilter &&
+            board.drive.comparison.size == 3 && action("Personalized")?.isShown == true &&
+            controls().filterIsInstance<TextView>().any { it.text == "Touch only · Strength 100%" } }
+        ui { host.finish() }
+        stage = "finishing Home clears shared fit"
+        await { host is HomeActivity && host.hasWindowFocus() && action(clear)?.isShown == true }
+        val home = ui { checkNotNull(PlaySession.touch); host.also { it.finish() } }
+        await { home.isDestroyed && PlaySession.touch == null }
+        pass("Rover imported the shared model; finishing Home discarded it")
     }
 
     private fun capture(name: String) {
