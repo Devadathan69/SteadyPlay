@@ -78,6 +78,10 @@ class Board(context: Context) : View(context) {
     var drive = Drive(Lane(Raw()))
     var replay: Replay? = null
     var calibration: Calibration? = null
+    /** Independent orientation setup uses the same full-screen guide treatment as touch calibration. */
+    var tiltPrompt: String? = null
+    var tiltProgress: Long = 0L
+    var tiltRollDegrees: Float? = null
     var elapsed = 0L
     var ended = false
     var held = false
@@ -152,7 +156,11 @@ class Board(context: Context) : View(context) {
             previousTenth = tenths
         }
         val cal = calibration
-        if (cal != null) drawGuide(c) else drawCourse(c)
+        when {
+            cal != null -> drawGuide(c)
+            tiltPrompt != null -> drawTiltGuide(c)
+            else -> drawCourse(c)
+        }
         line(0xFF354B56.toInt(), 3f)
         c.drawRoundRect(bounds, 30f, 30f, ink)
         c.restore()
@@ -179,6 +187,26 @@ class Board(context: Context) : View(context) {
             c.drawRoundRect(x, 445f, x + 131 * portion, 462f, 8f, 8f, ink)
         }
         label(c, "30 s   /   Touch + motion if available   /   In memory", 75f, 537f, 28f, Palette.MUTED)
+    }
+
+    private fun drawTiltGuide(c: Canvas) {
+        val prompt = tiltPrompt ?: return
+        label(c, "TILT STEERING", 75f, 97f, 28f, Palette.GOLD, true)
+        label(c, time, 755f, 97f, 30f, Palette.TEXT, true)
+        label(c, prompt, 72f, 224f, 62f, maxWidth = 850f)
+        label(c, "Keep the screen facing you. Hold each position until the next prompt.",
+            75f, 302f, 32f, Palette.MUTED)
+        label(c, tiltRollDegrees?.let { "Live roll  %.1f°".format(java.util.Locale.US, it) }
+            ?: "Waiting for the phone orientation sensor…", 75f, 361f, 33f, Palette.MUTED)
+        for (i in 0..2) {
+            val x = 75f + i * 288f
+            val portion = ((tiltProgress - i * 4000) / 4000f).coerceIn(0f, 1f)
+            fill(0xFF30494F.toInt())
+            c.drawRoundRect(x, 445f, x + 275, 462f, 8f, 8f, ink)
+            fill(Palette.LIME)
+            c.drawRoundRect(x, 445f, x + 275 * portion, 462f, 8f, 8f, ink)
+        }
+        label(c, "12 s   /   Neutral · Left · Right   /   On-device only", 75f, 537f, 28f, Palette.MUTED)
     }
 
     private fun drawCourse(c: Canvas) {

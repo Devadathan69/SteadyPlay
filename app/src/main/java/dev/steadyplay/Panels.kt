@@ -15,6 +15,7 @@ import android.view.View
 import android.view.Window
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -118,6 +119,97 @@ internal class Panel(private val host: Activity, title: String, kicker: String) 
             host.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("SteadyPlay", data))
             if (Build.VERSION.SDK_INT < 33) Toast.makeText(host, "Report copied", Toast.LENGTH_SHORT).show()
         }
+    }
+}
+
+/** Live, deliberately modal setup surface so IMU calibration is not hidden behind toasts. */
+internal class TiltCalibrationDialog(private val host: Activity, private val onCancel: () -> Unit) : Dialog(host) {
+    private fun dp(n: Int) = (n * host.resources.displayMetrics.density).roundToInt()
+    private fun box(fill: Int, radius: Int) = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radius).toFloat()
+        setStroke(dp(1), 0xFF344046.toInt())
+    }
+    private val prompt = TextView(host).apply {
+        gravity = Gravity.CENTER
+        textSize = 23f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Palette.TEXT)
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val progress = ProgressBar(host, null, android.R.attr.progressBarStyleHorizontal).apply { max = 12_000 }
+    private val reading = TextView(host).apply {
+        gravity = Gravity.CENTER
+        textSize = 15f
+        setTextColor(0xFFCAD6DC.toInt())
+    }
+    private var finishing = false
+
+    init {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
+        window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        val root = LinearLayout(host).apply {
+            orientation = LinearLayout.VERTICAL
+            background = box(Palette.PANEL, 22)
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+        }
+        root.addView(TextView(host).apply {
+            text = "TILT STEERING · IMU SETUP"
+            typeface = Typeface.MONOSPACE
+            letterSpacing = .08f
+            textSize = 12f
+            setTextColor(Palette.LIME)
+        })
+        root.addView(TextView(host).apply {
+            text = "Calibrate tilt controls"
+            textSize = 25f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(Palette.TEXT)
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        root.addView(TextView(host).apply {
+            text = "Keep the screen facing you. This learns your comfortable neutral, left and right tilt range. It does not alter touch steering."
+            textSize = 14f
+            setTextColor(0xFFCAD6DC.toInt())
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+        root.addView(prompt, LinearLayout.LayoutParams(-1, dp(110)).apply { topMargin = dp(14) })
+        root.addView(progress, LinearLayout.LayoutParams(-1, dp(18)))
+        root.addView(reading, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        root.addView(Button(host).apply {
+            text = "Cancel setup"
+            isAllCaps = false
+            setTextColor(Palette.TEXT)
+            background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x448AB6AB), box(0xFF233039.toInt(), 14), null)
+            setOnClickListener { cancelSetup() }
+        }, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(18) })
+        setContentView(root)
+        setCanceledOnTouchOutside(false)
+        setOnCancelListener { if (!finishing) onCancel() }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val decor = window?.decorView ?: return
+        window?.setLayout(minOf(dp(500), (decor.width * .92f).roundToInt()), -2)
+    }
+
+    fun update(cue: String, elapsedMs: Long, rollRadians: Float?) {
+        prompt.text = cue
+        progress.progress = elapsedMs.coerceIn(0L, 12_000L).toInt()
+        reading.text = rollRadians?.let { String.format(Locale.US, "Live roll  %.1f°   ·   %d / 12 s", Math.toDegrees(it.toDouble()), elapsedMs / 1000 + 1) }
+            ?: "Waiting for the phone orientation sensor…"
+    }
+
+    fun complete() {
+        finishing = true
+        dismiss()
+    }
+
+    private fun cancelSetup() {
+        if (finishing) return
+        finishing = true
+        dismiss()
+        onCancel()
     }
 }
 

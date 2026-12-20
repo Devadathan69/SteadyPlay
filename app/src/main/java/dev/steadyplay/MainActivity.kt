@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var assist: Button
     private lateinit var replay: Button
     private lateinit var guide: Button
+    private lateinit var tiltGuide: Button
     private lateinit var reset: Button
     private lateinit var device: Button
     private lateinit var caption: TextView
@@ -181,11 +182,15 @@ class MainActivity : Activity() {
         device = button("Device") { showReport() }
         device.contentDescription = "Device report, movement logs, refresh and saved profile settings"
         guide = button("Calibrate") { toggleCalibration() }
+        tiltGuide = button("Calibrate tilt") {
+            if (tiltCalibration != null) cancelTiltCalibration("Tilt setup cancelled.") else startTiltCalibration()
+        }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
         val stretch = stacked || short
         toolbar.addView(device, if (stretch) rowParams(0, 48, .88f) else rowParams(78, 48))
-        toolbar.addView(guide, if (stretch) rowParams(0, 48, 1.15f) else rowParams(104, 48))
+        toolbar.addView(guide, if (stretch) rowParams(0, 48, 1f) else rowParams(96, 48))
+        toolbar.addView(tiltGuide, if (stretch) rowParams(0, 48, 1.18f) else rowParams(112, 48))
         toolbar.addView(replay, if (stretch) rowParams(0, 48, 1f) else rowParams(88, 48))
         toolbar.addView(reset, if (stretch) rowParams(0, 48, .79f) else rowParams(72, 48))
         root.addView(toolbar, rowParams(-1, if (stacked) 51 else 56))
@@ -376,15 +381,18 @@ class MainActivity : Activity() {
         }
         assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap for ${nextMode().label}."
         board.keepScreenOn = !loadingProfile && locked && !board.ended && (!cal || pad.held)
-        pad.isEnabled = !loadingProfile && !comparing && !board.ended && fitting == null
+        pad.isEnabled = !loadingProfile && !comparing && !imuCal && !board.ended && fitting == null
         val showPad = if (overview) View.GONE else View.VISIBLE
         if (padFrame.visibility != showPad) {
             padFrame.visibility = showPad
             bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
         }
-        guide.text = if (cal) "Cancel" else if (imuCal) "Tilt setup" else if (profile == null) "Calibrate" else "Recalibrate"
+        guide.text = if (cal) "Cancel" else if (profile == null) "Calibrate" else "Recalibrate"
         guide.isEnabled = !loadingProfile && !comparing && !imuCal
         guide.alpha = if (guide.isEnabled) 1f else .45f
+        tiltGuide.text = if (imuCal) "Cancel tilt" else "Calibrate tilt"
+        tiltGuide.isEnabled = !loadingProfile && !comparing && !cal && !board.drive.started
+        tiltGuide.alpha = if (tiltGuide.isEnabled) 1f else .45f
         replay.isEnabled = !loadingProfile && !cal && displayTrial == null
         replay.alpha = if (replay.isEnabled) 1f else .45f
         reset.isEnabled = !loadingProfile
@@ -408,7 +416,7 @@ class MainActivity : Activity() {
         hint.visibility = if (!comparing && !livePaths && (!filtered || cal || imuCal)) View.VISIBLE else View.GONE
         hint.text = when {
             cal -> "Lift to pause"
-            imuCal -> "Keep the phone in the prompted tilt position"
+            imuCal -> "Use Cancel tilt to stop setup"
             board.drive.started -> "Lift to stop"
             profile == null -> "Calibrate for personal steering"
             else -> "Tap assist to change steering"
@@ -546,9 +554,11 @@ class MainActivity : Activity() {
         tiltStarted = SystemClock.uptimeMillis()
         tiltCue = -1
         tilt.start()
+        board.tiltPrompt = TiltCue.NEUTRAL.prompt
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
         refreshControls()
         schedule()
-        Toast.makeText(this, "Tilt setup: hold your normal driving position", Toast.LENGTH_LONG).show()
     }
 
     private fun cancelTiltCalibration(message: String? = null) {
@@ -556,6 +566,9 @@ class MainActivity : Activity() {
         tiltCalibration = null
         tilt.stop()
         tiltCue = -1
+        board.tiltPrompt = null
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
         refreshControls()
         message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
     }
@@ -564,6 +577,9 @@ class MainActivity : Activity() {
         tilt.stop()
         tiltCalibration = null
         tiltCue = -1
+        board.tiltPrompt = null
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
         val result = fitTilt(calibration.samples)
         val message = when (result) {
             is TiltFitResult.Success -> {
@@ -790,16 +806,11 @@ class MainActivity : Activity() {
             heading("Tilt steering (IMU)")
             val tiltSession = tiltProfile
             if (tiltSession == null) {
-                detail("Optional setup for a cooperating tilt-steering game. It fits a local linear mapping from screen-relative phone roll to left/right steering. It does not change this touch joystick.")
+                detail("No tilt profile yet. Use the top-bar Calibrate tilt button from the ready screen. The profile is separate from touch steering.")
             } else {
                 val q = tiltSession.quality
                 detail(String.format(Locale.US, "Ready · %d neutral / %d left / %d right readings\nLinear fit RMSE %.3f · dead zone %.3f stick units",
                     q.neutralSamples, q.leftSamples, q.rightSamples, q.rmse, tiltSession.deadZone))
-            }
-            if (board.drive.started || board.replay != null || board.calibration != null || fitting != null) {
-                detail("Return to the ready screen before starting tilt setup.")
-            } else {
-                action("Calibrate tilt IMU…") { startTiltCalibration() }
             }
             heading("Display")
             detail(when {
@@ -962,7 +973,8 @@ class MainActivity : Activity() {
         }
         tiltCalibration?.let { calibration ->
             val elapsed = (now - tiltStarted).coerceAtLeast(0L)
-            tilt.roll()?.let { calibration.record(elapsed, it) }
+            val roll = tilt.roll()
+            roll?.let { calibration.record(elapsed, it) }
             if (elapsed >= TiltCalibration.TOTAL_MS) {
                 completeTiltCalibration(calibration)
                 return
@@ -971,8 +983,11 @@ class MainActivity : Activity() {
             if (cue != tiltCue) {
                 tiltCue = cue
                 refreshControls()
-                Toast.makeText(this, TiltCalibration.cueAt(elapsed).prompt, Toast.LENGTH_SHORT).show()
             }
+            board.elapsed = elapsed
+            board.tiltProgress = elapsed
+            board.tiltPrompt = TiltCalibration.cueAt(elapsed).prompt
+            board.tiltRollDegrees = roll?.let { Math.toDegrees(it.toDouble()).toFloat() }
             board.keepScreenOn = true
             board.invalidate()
             schedule()
