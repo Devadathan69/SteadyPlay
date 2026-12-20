@@ -12,13 +12,19 @@ enum class GateStatus { PENDING, PASSED, MISSED }
  * five planes, with smaller openings and two deliberate course corrections. */
 enum class CourseLayout(val label: String, val gates: List<Gate>) {
     SWITCHBACK("Switchback", Course.gates),
+    TILT("Tilt straight", listOf(
+        Gate(Course.START_X, 385f, 58f, vertical = false),
+        Gate(Course.START_X, 245f, 45f, vertical = false)
+    )),
     PRECISION("Precision", listOf(
         Gate(Course.START_X, 385f, 38f, vertical = false),
         Gate(Course.START_X, 245f, 24f, vertical = false),
         Gate(325f, Course.TURN_Y, 33f, vertical = true),
         Gate(545f, 167f, 25f, vertical = true),
         Gate(765f, 111f, 24f, vertical = true)
-    ))
+    ));
+
+    val goalX: Float get() = if (this == TILT) Course.START_X else Course.GOAL_X
 }
 
 /**
@@ -155,7 +161,7 @@ class Course(val layout: CourseLayout = CourseLayout.SWITCHBACK) {
         }
         px = nx
         py = ny
-        val dx = px - GOAL_X
+        val dx = px - layout.goalX
         val dy = py - TURN_Y
         finished = dx * dx + dy * dy <= GOAL_RADIUS * GOAL_RADIUS
         return true

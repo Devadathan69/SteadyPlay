@@ -14,15 +14,18 @@ import android.os.SystemClock
 import android.view.*
 import android.widget.*
 import dev.steadyplay.capture.MotionSource
+import dev.steadyplay.capture.TiltSource
 import dev.steadyplay.course.*
 import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
+import dev.steadyplay.tilt.*
 import dev.steadyplay.performance.DeviceMetrics
 import dev.steadyplay.performance.MovementExport
 import dev.steadyplay.ultra.PlaySession
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Count changed measurements across re-grips, never just sensor availability. */
@@ -55,11 +58,16 @@ private class TimedFilter(private val filter: SteeringFilter, private val metric
 /** Use the same course and input scale within a session in either orientation. */
 @SuppressLint("SetTextI18n")
 class MainActivity : Activity() {
+    private var tiltDriving = false
+    private var smoothTilt = 0f
+    private var lastTiltFrame = 0L
+    private lateinit var driveMode: Button
     private lateinit var board: Board
     private lateinit var pad: Joystick
     private lateinit var assist: Button
     private lateinit var replay: Button
     private lateinit var guide: Button
+    private lateinit var tiltGuide: Button
     private lateinit var reset: Button
     private lateinit var device: Button
     private lateinit var caption: TextView
@@ -77,6 +85,11 @@ class MainActivity : Activity() {
     private var replayFusion: FusionRun? = null
     private var retry: String? = null
     private lateinit var motion: MotionSource
+    private lateinit var tilt: TiltSource
+    private var tiltCalibration: TiltCalibration? = null
+    private var tiltStarted = 0L
+    private var tiltCue = -1
+    private var tiltProfile: TiltProfile? = null
     private lateinit var metrics: DeviceMetrics
     private var collecting = false
     private var fastRefresh = false
@@ -123,6 +136,7 @@ class MainActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         motion = MotionSource(this)
+        tilt = TiltSource(this)
         metrics = DeviceMetrics(this)
         val compact = resources.configuration.screenWidthDp < 480
         val debug = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -174,11 +188,27 @@ class MainActivity : Activity() {
         device = button("Device") { showReport() }
         device.contentDescription = "Device report, movement logs, refresh and saved profile settings"
         guide = button("Calibrate") { toggleCalibration() }
+        tiltGuide = button("Tilt setup") {
+            if (tiltCalibration != null) cancelTiltCalibration("Tilt setup cancelled.") else startTiltCalibration()
+        }
+        driveMode = button("Touch drive") {
+            if (!tiltDriving && !tilt.start()) {
+                Toast.makeText(this, "Tilt sensor unavailable. Use touch drive on this device.", Toast.LENGTH_LONG).show()
+                return@button
+            }
+            tiltDriving = !tiltDriving
+            smoothTilt = 0f
+            lastTiltFrame = 0L
+            if (!tiltDriving) tilt.stop()
+            resetDrive()
+        }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
         val stretch = stacked || short
         toolbar.addView(device, if (stretch) rowParams(0, 48, .88f) else rowParams(78, 48))
-        toolbar.addView(guide, if (stretch) rowParams(0, 48, 1.15f) else rowParams(104, 48))
+        toolbar.addView(guide, if (stretch) rowParams(0, 48, 1f) else rowParams(96, 48))
+        toolbar.addView(tiltGuide, if (stretch) rowParams(0, 48, 1.18f) else rowParams(112, 48))
+        toolbar.addView(driveMode, if (stretch) rowParams(0, 48, 1.1f) else rowParams(110, 48))
         toolbar.addView(replay, if (stretch) rowParams(0, 48, 1f) else rowParams(88, 48))
         toolbar.addView(reset, if (stretch) rowParams(0, 48, .79f) else rowParams(72, 48))
         root.addView(toolbar, rowParams(-1, if (stacked) 51 else 56))
@@ -315,9 +345,10 @@ class MainActivity : Activity() {
     }
 
     private fun prepareDrive() {
-        runProfile = profile
+        val driveLayout = if (tiltDriving) CourseLayout.TILT else layout
+        runProfile = if (tiltDriving) null else profile
         liveFusion = null
-        val filter = when (mode) {
+        val filter = if (tiltDriving) Raw() else when (mode) {
             SteeringMode.RAW -> Raw()
             SteeringMode.ONE_EURO -> Blend(OneEuro(), level / 100f)
             SteeringMode.PERSONALIZED -> Blend(newLiveFilter(checkNotNull(runProfile)), level / 100f)
@@ -326,32 +357,71 @@ class MainActivity : Activity() {
                 Blend(FusionRun(combined).also { liveFusion = it }, level / 100f)
             }
         }
-        board.mode = if (level == 0) SteeringMode.RAW else mode
+        board.mode = if (tiltDriving || level == 0) SteeringMode.RAW else mode
         val references = buildList {
-            add(Lane(Raw(), layout, measureFilter = true))
-            add(Lane(OneEuro(), layout, measureFilter = true))
-            runProfile?.let { add(Lane(newLiveFilter(it), layout, measureFilter = true)) }
+            if (!tiltDriving) {
+                add(Lane(Raw(), driveLayout, measureFilter = true))
+                add(Lane(OneEuro(), driveLayout, measureFilter = true))
+                runProfile?.let { add(Lane(newLiveFilter(it), driveLayout, measureFilter = true)) }
+            }
         }
         val appliedStrength = if (board.mode == SteeringMode.RAW) 0 else level
-        board.drive = Drive(Lane(TimedFilter(filter, metrics), layout), references, board.mode.ordinal, appliedStrength)
+        board.drive = Drive(Lane(TimedFilter(filter, metrics), driveLayout), references, board.mode.ordinal, appliedStrength)
+    }
+
+    /** Default tilt is deliberately simple; a successful setup replaces it with the fitted profile. */
+    private fun tiltSteering(roll: Float): Float {
+        tiltProfile?.let { return it.steering(roll) }
+        val raw = (roll / .62f).coerceIn(-1f, 1f)
+        val magnitude = abs(raw)
+        if (magnitude <= .055f) return 0f
+        return if (raw < 0f) -(magnitude - .055f) / .945f else (magnitude - .055f) / .945f
+    }
+
+    /** The rover advances continuously; roll supplies only its left/right steering component. */
+    private fun recordTiltDrive(now: Long) {
+        if (!tiltDriving || board.drive.closed || board.replay != null || board.calibration != null ||
+            tiltCalibration != null || fitting != null || board.ended) return
+        val roll = tilt.roll() ?: run {
+            if (board.drive.started) {
+                board.drive.finish(now)
+                board.ended = true
+                tilt.stop()
+                refreshControls()
+            }
+            return
+        }
+        val dt = if (lastTiltFrame == 0L) 0L else (now - lastTiltFrame).coerceIn(0L, 50L)
+        lastTiltFrame = now
+        val target = tiltSteering(roll) * .72f
+        val alpha = if (dt == 0L) 1f else (1.0 - kotlin.math.exp(-dt / 75.0)).toFloat()
+        smoothTilt += alpha * (target - smoothTilt)
+        val input = Stick.normalized(smoothTilt, -.58f)
+        val first = !board.drive.started
+        board.drive.record(now, input, if (first) Contact.DOWN else Contact.MOVE)
+        if (first) refreshControls()
     }
 
     private fun refreshControls() {
         val cal = board.calibration != null
+        val imuCal = tiltCalibration != null
         val comparing = board.replay != null
         val overview = comparing && board.ended
-        val locked = loadingProfile || cal || comparing || board.drive.started
-        val filtered = mode != SteeringMode.RAW
+        val locked = loadingProfile || cal || imuCal || comparing || board.drive.started
+        val filtered = !tiltDriving && mode != SteeringMode.RAW
+        driveMode.text = if (tiltDriving) "Tilt drive" else "Touch drive"
+        driveMode.contentDescription = "${driveMode.text}. Tap to switch driving controls."
+        driveMode.isEnabled = !loadingProfile && !cal && !imuCal && !comparing
         device.isEnabled = !locked || board.ended || (comparing && displayTrial == null)
         device.alpha = if (device.isEnabled) 1f else .45f
-        val shownCourse = board.replay?.trace?.layout ?: layout
+        val shownCourse = board.replay?.trace?.layout ?: if (tiltDriving) CourseLayout.TILT else layout
         course.text = shownCourse.label + "  ⇄"
         course.contentDescription = "${shownCourse.label} course. Switch difficulty before starting"
         for (option in listOf(hand, course)) {
-            option.isEnabled = !locked
-            option.alpha = if (locked) .52f else 1f
+            option.isEnabled = !locked && !tiltDriving
+            option.alpha = if (option.isEnabled) 1f else .52f
         }
-        assist.isEnabled = !locked || (overview && summary != null)
+        assist.isEnabled = (!tiltDriving && !locked) || (overview && summary != null)
         assist.alpha = if (assist.isEnabled) 1f else .72f
         assist.setTextColor(if (overview && summary != null) Palette.LIME else Palette.TEXT)
         assist.text = when {
@@ -363,21 +433,25 @@ class MainActivity : Activity() {
             overview -> "Compare results  ›"
             displayTrial != null -> "Display check"
             comparing -> "Replay"
+            tiltDriving -> "Tilt drive"
             filtered -> "${mode.label} · $level%"
             else -> "Assist off · Raw"
         }
         assist.contentDescription = if (locked) assist.text else "${assist.text}. Tap for ${nextMode().label}."
         board.keepScreenOn = !loadingProfile && locked && !board.ended && (!cal || pad.held)
-        pad.isEnabled = !loadingProfile && !comparing && !board.ended && fitting == null
-        val showPad = if (overview) View.GONE else View.VISIBLE
+        pad.isEnabled = (cal || !tiltDriving) && !loadingProfile && !comparing && !imuCal && !board.ended && fitting == null
+        val showPad = if (overview || (tiltDriving && !cal)) View.GONE else View.VISIBLE
         if (padFrame.visibility != showPad) {
             padFrame.visibility = showPad
             bottom.layoutParams = if (overview) rowParams(-1, 0, 1f) else rowParams(-1, 48)
         }
         guide.text = if (cal) "Cancel" else if (profile == null) "Calibrate" else "Recalibrate"
-        guide.isEnabled = !loadingProfile && !comparing
+        guide.isEnabled = !loadingProfile && !comparing && !imuCal && !tiltDriving
         guide.alpha = if (guide.isEnabled) 1f else .45f
-        replay.isEnabled = !loadingProfile && !cal && displayTrial == null
+        tiltGuide.text = if (imuCal) "Cancel tilt" else "Tilt setup"
+        tiltGuide.isEnabled = !loadingProfile && !comparing && !cal && (!board.drive.started || tiltDriving)
+        tiltGuide.alpha = if (tiltGuide.isEnabled) 1f else .45f
+        replay.isEnabled = !loadingProfile && !cal && !imuCal && displayTrial == null && (!tiltDriving || board.drive.started || comparing)
         replay.alpha = if (replay.isEnabled) 1f else .45f
         reset.isEnabled = !loadingProfile
         replay.text = when {
@@ -391,15 +465,17 @@ class MainActivity : Activity() {
             comparing -> "Drive"
             else -> "Reset"
         }
-        val livePaths = board.showLivePaths && !comparing && !cal && board.drive.started
+        val livePaths = !tiltDriving && board.showLivePaths && !comparing && !cal && board.drive.started
         slider.visibility = if (filtered && !comparing && !cal && !livePaths) View.VISIBLE else View.INVISIBLE
         plot.visibility = if (comparing) View.VISIBLE else View.GONE
         slider.isEnabled = !locked
         liveLegend.visibility = if (livePaths) View.VISIBLE else View.GONE
         liveLegend.getChildAt(2).visibility = if (runProfile != null) View.VISIBLE else View.GONE
-        hint.visibility = if (!comparing && !livePaths && (!filtered || cal)) View.VISIBLE else View.GONE
+        hint.visibility = if (!comparing && !livePaths && (!filtered || cal || imuCal)) View.VISIBLE else View.GONE
         hint.text = when {
             cal -> "Lift to pause"
+            imuCal -> "Use Cancel tilt to stop setup"
+            tiltDriving -> "Tilt left and right to steer"
             board.drive.started -> "Lift to stop"
             profile == null -> "Calibrate for personal steering"
             else -> "Tap assist to change steering"
@@ -407,10 +483,12 @@ class MainActivity : Activity() {
         caption.text = when {
             fitting != null -> "Learning your steering…"
             cal -> "Follow the gold ring"
+            imuCal -> "Tilt setup · ${TiltCalibration.cueAt((SystemClock.uptimeMillis() - tiltStarted).coerceAtLeast(0L)).prompt}"
             overview -> if (board.replay?.trace?.isTutorial == true) "Scripted  ·  Full strength" else "Your run  ·  Full strength"
             displayTrial != null -> "Warm-up  ·  30 s"
             comparing -> "Horizontal input  ·  2 s"
             livePaths -> if (runProfile != null) "Live paths · Full strength" else "Calibrate to add the model"
+            board.drive.started && tiltDriving -> if (tiltProfile == null) "Tilt steering · Standard mapping" else "Tilt steering · Personalized mapping"
             board.drive.started -> "Reset to change assist"
             retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
             mode == SteeringMode.FUSION -> "Experimental · Touch fallback"
@@ -428,6 +506,9 @@ class MainActivity : Activity() {
     }
 
     private fun resetDrive() {
+        cancelTiltCalibration()
+        smoothTilt = 0f
+        lastTiltFrame = 0L
         if (displayTrial != null) {
             board.onFrameDrawn = null
             metrics.stop()
@@ -450,6 +531,7 @@ class MainActivity : Activity() {
         pad.target = null
         pad.demo = null
         pad.assisted = null
+        if (active && tiltDriving) tilt.start()
         refreshControls()
         schedule()
     }
@@ -527,7 +609,65 @@ class MainActivity : Activity() {
         Toast.makeText(this, note, Toast.LENGTH_LONG).show()
     }
 
+    /** Independent setup for host games that map device tilt to a steering axis. */
+    private fun startTiltCalibration() {
+        if (board.drive.started && tiltDriving) resetDrive()
+        if (board.drive.started || board.calibration != null || board.replay != null || fitting != null) return
+        tilt.stop()
+        val capture = TiltCalibration()
+        val startNs = SystemClock.elapsedRealtimeNanos()
+        if (!tilt.start { ns, value -> if (ns >= startNs) capture.record((ns - startNs) / 1_000_000L, value) }) {
+            Toast.makeText(this, "Tilt sensor unavailable. Use touch drive on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        tiltCalibration = capture
+        tiltStarted = SystemClock.uptimeMillis()
+        tiltCue = -1
+        board.tiltPrompt = TiltCue.NEUTRAL.prompt
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
+        refreshControls()
+        schedule()
+    }
+
+    private fun cancelTiltCalibration(message: String? = null) {
+        if (tiltCalibration == null) return
+        tiltCalibration = null
+        tilt.stop()
+        tiltCue = -1
+        board.tiltPrompt = null
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
+        if (tiltDriving && active) tilt.start()
+        refreshControls()
+        schedule()
+        message?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+    }
+
+    private fun completeTiltCalibration(calibration: TiltCalibration) {
+        tilt.stop()
+        tiltCalibration = null
+        tiltCue = -1
+        board.tiltPrompt = null
+        board.tiltProgress = 0L
+        board.tiltRollDegrees = null
+        if (tiltDriving && active) tilt.start()
+        val result = fitTilt(calibration.samples)
+        val message = when (result) {
+            is TiltFitResult.Success -> {
+                tiltProfile = result.profile
+                "Tilt steering profile ready. It is separate from touch assist."
+            }
+            is TiltFitResult.Retry -> result.reason
+        }
+        refreshControls()
+        schedule()
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
     private fun startReplay() {
+        if (tiltCalibration != null) return
+        tilt.stop()
         val now = SystemClock.uptimeMillis()
         pad.cancel()
         stopCollection()
@@ -556,6 +696,7 @@ class MainActivity : Activity() {
     }
 
     private fun onSample(t: Long, stick: Stick, event: Contact) {
+        if (tiltDriving && board.calibration == null) return
         if (!active || board.ended || board.replay != null || fitting != null) return
         val cal = board.calibration
         if (!collecting) {
@@ -750,6 +891,15 @@ class MainActivity : Activity() {
                 else -> action("Remember profiles on this phone…") { askToSave() }
             }
             if (session != null) action("Delete current profile…") { askToForget(false) }
+            heading("Tilt steering (IMU)")
+            val tiltSession = tiltProfile
+            if (tiltSession == null) {
+                detail("No tilt profile yet. Use Tilt setup from the rover toolbar. The profile is separate from touch steering.")
+            } else {
+                val q = tiltSession.quality
+                detail(String.format(Locale.US, "Ready · %d neutral / %d left / %d right readings\nLinear fit RMSE %.3f · dead zone %.3f stick units",
+                    q.neutralSamples, q.leftSamples, q.rightSamples, q.rmse, tiltSession.deadZone))
+            }
             heading("Display")
             detail(when {
                 preferredHz != null -> "Requesting ${preferredHz?.roundToInt()} Hz for this session."
@@ -909,9 +1059,32 @@ class MainActivity : Activity() {
             renderTrial(it, now)
             return
         }
+        tiltCalibration?.let { calibration ->
+            val elapsed = (now - tiltStarted).coerceAtLeast(0L)
+            val roll = tilt.roll()
+            if (elapsed >= TiltCalibration.TOTAL_MS) {
+                completeTiltCalibration(calibration)
+                return
+            }
+            val cue = (elapsed / TiltCalibration.PHASE_MS).toInt()
+            if (cue != tiltCue) {
+                tiltCue = cue
+                refreshControls()
+            }
+            board.elapsed = elapsed
+            board.tiltProgress = elapsed
+            board.tiltPrompt = TiltCalibration.cueAt(elapsed).prompt
+            board.tiltRollDegrees = roll?.let { Math.toDegrees(it.toDouble()).toFloat() }
+            board.keepScreenOn = true
+            board.invalidate()
+            schedule()
+            return
+        }
         val cal = board.calibration
         val run = board.drive
         val comparison = board.replay
+        if (tiltDriving && cal == null && comparison == null) recordTiltDrive(now)
+        if (tiltDriving && cal == null && comparison == null && !run.started) schedule()
         board.held = pad.held
         when {
             fitting != null -> return
@@ -951,6 +1124,7 @@ class MainActivity : Activity() {
                     board.elapsed = run.last?.ms ?: at
                     run.preview(board.elapsed)
                     board.ended = true
+                    if (tiltDriving) tilt.stop()
                     pad.cancel()
                     stopCollection()
                     refreshControls()
@@ -964,6 +1138,7 @@ class MainActivity : Activity() {
         super.onResume()
         metrics.requestRefresh(fastRefresh, preferredHz)
         active = true
+        if (tiltDriving && board.replay == null && !board.ended) tilt.start()
         if (preservingForExport) {
             board.replay?.let { replayStart = SystemClock.uptimeMillis() - it.positionMs }
             preservingForExport = false
@@ -976,9 +1151,11 @@ class MainActivity : Activity() {
     override fun onPause() {
         getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(rotations)
         reportDialog?.dismiss()
-        pad.cancel()
-        stopCollection()
         active = false
+        cancelTiltCalibration()
+        pad.cancel()
+        tilt.stop()
+        stopCollection()
         board.keepScreenOn = false
         board.removeCallbacks(frame)
         tracing = false

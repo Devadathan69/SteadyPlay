@@ -91,6 +91,19 @@ class SmokeRunner : Instrumentation() {
                 pad.width > 0 && pad.height > 0 }
             capture("ready")
             pass("launch and layout")
+            if (targetContext.getSystemService(android.hardware.SensorManager::class.java)
+                    ?.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR) != null) {
+                stage = "tilt setup and cancellation"
+                click("Tilt setup")
+                await { board.tiltPrompt != null && !button("Demo").isEnabled && !pad.isEnabled }
+                click("Cancel tilt")
+                await { board.tiltPrompt == null && button("Demo").isEnabled && pad.isEnabled }
+                click("Touch drive")
+                await { board.drive.lane.layout == CourseLayout.TILT && !pad.isShown }
+                ui { views(root).filterIsInstance<Button>().single { it.text == "Tilt drive" && it.isEnabled }.performClick() }
+                await { board.drive.lane.layout == CourseLayout.SWITCHBACK && pad.isEnabled }
+                pass(stage)
+            }
             demo()
             precisionAndHand()
             cancelDisplayCheck()

@@ -36,7 +36,7 @@ class Board(context: Context) : View(context) {
             moveTo(Course.START_X, Course.START_Y)
             lineTo(Course.START_X, Course.TURN_Y)
             for (gate in layout.gates) if (gate.vertical) lineTo(gate.x, gate.y)
-            lineTo(Course.GOAL_X, Course.TURN_Y)
+            lineTo(layout.goalX, Course.TURN_Y)
         }
     }
     private val surface = LinearGradient(0f, 0f, 980f, 510f,
@@ -78,6 +78,10 @@ class Board(context: Context) : View(context) {
     var drive = Drive(Lane(Raw()))
     var replay: Replay? = null
     var calibration: Calibration? = null
+    /** Independent orientation setup uses the same full-screen guide treatment as touch calibration. */
+    var tiltPrompt: String? = null
+    var tiltProgress: Long = 0L
+    var tiltRollDegrees: Float? = null
     var elapsed = 0L
     var ended = false
     var held = false
@@ -152,7 +156,11 @@ class Board(context: Context) : View(context) {
             previousTenth = tenths
         }
         val cal = calibration
-        if (cal != null) drawGuide(c) else drawCourse(c)
+        when {
+            cal != null -> drawGuide(c)
+            tiltPrompt != null -> drawTiltGuide(c)
+            else -> drawCourse(c)
+        }
         line(0xFF354B56.toInt(), 3f)
         c.drawRoundRect(bounds, 30f, 30f, ink)
         c.restore()
@@ -179,6 +187,26 @@ class Board(context: Context) : View(context) {
             c.drawRoundRect(x, 445f, x + 131 * portion, 462f, 8f, 8f, ink)
         }
         label(c, "30 s   /   Touch + motion if available   /   In memory", 75f, 537f, 28f, Palette.MUTED)
+    }
+
+    private fun drawTiltGuide(c: Canvas) {
+        val prompt = tiltPrompt ?: return
+        label(c, "TILT STEERING", 75f, 97f, 28f, Palette.GOLD, true)
+        label(c, time, 755f, 97f, 30f, Palette.TEXT, true)
+        label(c, prompt, 72f, 224f, 62f, maxWidth = 850f)
+        label(c, "Keep the screen facing you. Hold each position until the next prompt.",
+            75f, 302f, 32f, Palette.MUTED, maxWidth = 850f)
+        label(c, tiltRollDegrees?.let { "Live roll  %.1f°".format(java.util.Locale.US, it) }
+            ?: "Waiting for the phone orientation sensor…", 75f, 361f, 33f, Palette.MUTED)
+        for (i in 0..2) {
+            val x = 75f + i * 288f
+            val portion = ((tiltProgress - i * 4000) / 4000f).coerceIn(0f, 1f)
+            fill(0xFF30494F.toInt())
+            c.drawRoundRect(x, 445f, x + 275, 462f, 8f, 8f, ink)
+            fill(Palette.LIME)
+            c.drawRoundRect(x, 445f, x + 275 * portion, 462f, 8f, 8f, ink)
+        }
+        label(c, "12 s   /   Neutral · Left · Right   /   On-device only", 75f, 537f, 28f, Palette.MUTED)
     }
 
     private fun drawCourse(c: Canvas) {
@@ -242,20 +270,22 @@ class Board(context: Context) : View(context) {
             label(c, mark, markX - 8f, markY + 9f, 25f, color, true)
         }
         fill(0x223FF7C0)
-        c.drawCircle(Course.GOAL_X, Course.TURN_Y, 55f, ink)
+        c.drawCircle(layout.goalX, Course.TURN_Y, 55f, ink)
         line(Palette.LIME, 4f)
-        c.drawCircle(Course.GOAL_X, Course.TURN_Y, Course.GOAL_RADIUS, ink)
+        c.drawCircle(layout.goalX, Course.TURN_Y, Course.GOAL_RADIUS, ink)
         for (i in 0..3) for (j in 0..3) {
             fill(if ((i + j) % 2 == 0) Palette.TEXT else Palette.DARK)
-            val x = Course.GOAL_X - 20 + i * 10
+            val x = layout.goalX - 20 + i * 10
             val y = Course.TURN_Y - 20 + j * 10
             c.drawRect(x, y, x + 10, y + 10, ink)
         }
-        line(Palette.MUTED, 5f)
-        c.drawLine(166f, 155f, 166f, 122f, ink)
-        c.drawLine(166f, 122f, 205f, 122f, ink)
-        c.drawLine(193f, 110f, 205f, 122f, ink)
-        c.drawLine(193f, 134f, 205f, 122f, ink)
+        if (layout != CourseLayout.TILT) {
+            line(Palette.MUTED, 5f)
+            c.drawLine(166f, 155f, 166f, 122f, ink)
+            c.drawLine(166f, 122f, 205f, 122f, ink)
+            c.drawLine(193f, 110f, 205f, 122f, ink)
+            c.drawLine(193f, 134f, 205f, 122f, ink)
+        }
         val livePaths = compare == null && showLivePaths && drive.started && drive.comparison.isNotEmpty()
         if (compare == null) {
             if (livePaths) drive.comparison.forEachIndexed { i, lane ->
@@ -285,7 +315,7 @@ class Board(context: Context) : View(context) {
         line(0xFF324956.toInt(), 2f)
         c.drawRoundRect(292f, 258f, 964f, 567f, 24f, 24f, ink)
         if (compare == null) {
-            val modeLabel = when (mode) {
+            val modeLabel = if (layout == CourseLayout.TILT) "TILT STEERING" else when (mode) {
                 SteeringMode.RAW -> "ASSIST OFF  /  RAW"
                 SteeringMode.ONE_EURO -> "ASSIST  /  ONE EURO"
                 SteeringMode.PERSONALIZED -> "PERSONALIZED  /  TOUCH ONLY"
@@ -298,6 +328,7 @@ class Board(context: Context) : View(context) {
                 result.finished -> "Dock reached"
                 ended -> "Run ended"
                 !drive.started -> layout.label
+                layout == CourseLayout.TILT -> "Reach the dock"
                 !held -> "Rover stopped"
                 result.y > 175f && result.x < 290f -> "Head up"
                 result.x < 280f -> "Turn right"
@@ -309,6 +340,7 @@ class Board(context: Context) : View(context) {
             score(c, result, 452f, Palette.TEXT)
             val tip = when {
                 ended -> "Replay this run or reset to drive."
+                layout == CourseLayout.TILT -> "Tilt left or right to line up with the gates."
                 !drive.started && layout == CourseLayout.PRECISION -> "Narrow gates. Follow the bends."
                 !drive.started -> "Drag up, then turn right."
                 !held -> "Drag to resume or watch the replay."
@@ -318,7 +350,7 @@ class Board(context: Context) : View(context) {
         } else {
             val result = insights
             if (ended && result != null) {
-                drawSummary(c, result)
+                drawSummary(c, result, layout.gates.size)
                 return
             }
             label(c, if (compare.trace.simulated) "SIMULATED INPUT" else "YOUR INPUT", 335f, 305f, 27f, Palette.TEXT, true)
@@ -344,7 +376,7 @@ class Board(context: Context) : View(context) {
     private fun overlapsCard(lane: Lane): Boolean =
         lane.display.x >= 264f && lane.display.y >= 230f
 
-    private fun drawSummary(c: Canvas, result: ReplayInsights) {
+    private fun drawSummary(c: Canvas, result: ReplayInsights, gateCount: Int) {
         label(c, if (result.labelled) "SCRIPTED DEMO" else "ESTIMATED", 318f, 302f, 23f, Palette.MUTED, true)
         label(c, "GATES", 507f, 302f, 23f, Palette.MUTED, true)
         label(c, "WOBBLE", 629f, 302f, 23f, Palette.MUTED, true)
@@ -356,16 +388,19 @@ class Board(context: Context) : View(context) {
             val y = y0 + spacing * i
             val hue = SteeringMode.entries[i].color
             label(c, shortLabels[i], 318f, y, 30f, hue)
-            label(c, digits[lane.passed] + "/5", 514f, y, 27f, Palette.TEXT, true)
+            label(c, "${lane.passed}/$gateCount", 514f, y, 27f, Palette.TEXT, true)
             label(c, if (i == 0) "Baseline" else wobble[i], 629f, y, 25f, Palette.TEXT, maxWidth = 180f)
             label(c, if (i == 0) "—" else delay[i], 819f, y, 25f, Palette.TEXT, maxWidth = 132f)
         }
         label(c, "vs Raw   /   See Compare results for detail", 318f, 542f, 25f, Palette.MUTED)
     }
 
-    private val scores = Array(6) { p -> Array(6) { m -> "$p / 5 passed    $m missed" } }
+    private val scores = CourseLayout.entries.associateWith { layout ->
+        val n = layout.gates.size
+        Array(n + 1) { p -> Array(n + 1) { m -> "$p / $n passed    $m missed" } }
+    }
     private fun score(c: Canvas, result: Course, y: Float, color: Int, x: Float = 335f) {
-        label(c, scores[result.passed][result.missed], x, y, 32f, color)
+        label(c, scores.getValue(result.layout)[result.passed][result.missed], x, y, 32f, color)
     }
 
     private fun track(c: Canvas, lane: Lane, index: Int, color: Int) {

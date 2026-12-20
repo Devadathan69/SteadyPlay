@@ -141,7 +141,7 @@ object MatrixChecks {
         val data = calibration()
         val p = (fit(data) as FitResult.Success).profile
         val motionModel = checkNotNull(fitMotion(data))
-        for (layout in CourseLayout.entries) {
+        for (layout in listOf(CourseLayout.SWITCHBACK, CourseLayout.PRECISION)) {
             val cases = (0..4).map { trial ->
                 val trace = episode(layout, trial)
                 val outcomes = Sensor.entries.associateWith { run(trace, it, p, motionModel) }

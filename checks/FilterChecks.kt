@@ -11,6 +11,7 @@ object FilterChecks {
     fun main(args: Array<String>) {
         dev.steadyplay.benchmark.TouchBenchmark.verifyMetrics()
         FusionChecks.runAll()
+        TiltCalibrationChecks.runAll()
         WindowChecks.runAll()
         runAll()
         ProfileChecks.runAll()

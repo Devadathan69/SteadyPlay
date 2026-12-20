@@ -164,6 +164,7 @@ private data class Turn(val before: Stick, val after: Stick, val window: Period)
 
 /** Only scripted traces carry known intent. Trim the settling part of every leg. */
 private fun tutorialCues(layout: CourseLayout): Cues = when (layout) {
+    CourseLayout.TILT -> Cues(mutableListOf(Period(500, 2600)), mutableListOf())
     CourseLayout.SWITCHBACK -> Cues(
         mutableListOf(Period(500, 2650), Period(3150, 8100)),
         mutableListOf(Turn(Stick(0f, -.91f), Stick(.91f, 0f), Period(2450, 3650)))
