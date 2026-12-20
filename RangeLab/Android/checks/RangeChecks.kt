@@ -119,6 +119,11 @@ object RangeChecks {
         game.input(1, 0, 0, 0, .25f, .95f)
         val blocked = game.tick(3100)
         check(blocked[9] == 1f && blocked[1] == 5.55f)
+        val snapshot = checkNotNull(game.movementSnapshot())
+        val endpoint = buildString(snapshot::writeCsv).trimEnd().lines().takeLast(2).first().split(',')
+        check(snapshot.eventCount == 2 && endpoint[2] == "3100" && endpoint[3] == "END")
+        check(endpoint[10].toFloat() == blocked[0] && endpoint[11].toFloat() == blocked[1])
+        check(endpoint[16] == "1" && endpoint[17] == "false")
         check(!game.replay(2) && game.replay(0))
         game.tick(3100)
         val repeat = game.tick(6200)
@@ -129,7 +134,7 @@ object RangeChecks {
         val full = game.tick(40000)
         check(full[27] == 1f && full[8] == 30f && full[4] == 0f && full[5] == 0f)
         game.reset()
-        check(game.tick(40000)[19] == 0f && !game.replay(0))
+        check(game.tick(40000)[19] == 0f && !game.replay(0) && game.movementSnapshot() == null)
         println("PASS  Sustained jamb contact counts once, Raw replay identical, 30 s recording cap")
     }
 
@@ -160,6 +165,7 @@ object RangeChecks {
         while (game.tick(30_000)[15] == 2f && System.nanoTime() < deadline) Thread.sleep(5)
         val ready = game.tick(30_000)
         check(ready[15] == 3f && ready[16] == 1f && ready[17] == 2f && ready[19] == 0f) { game.cue() }
+        check(ready[28] == 3f && game.movementSnapshot() == null)
         check(game.configure(2, 100) == 2)
         println("PASS  Calibration pauses, rejects incomplete cues, fits fresh profile and honors request")
         return game
@@ -203,10 +209,22 @@ object RangeChecks {
         game.input(3, 0, 2, 39_200, 0f, 0f)
         val original = game.tick(39_200)
         check(original[0] > 9f && original[1] in 11f..13f && original[19] == 1f)
+        check(original[13] == -1f && original[28] == 3f && original[29] == 1f)
+        val csv = buildString(checkNotNull(game.movementSnapshot())::writeCsv).trimEnd().lines().drop(1)
+        for (group in csv.chunked(3)) {
+            val rows = group.map { it.split(',') }
+            check(rows.size == 3 && rows.map { it.take(6) }.distinct().size == 1)
+            check(rows.map { it[6] } == listOf("raw", "one_euro", "personalized"))
+            check(rows.all { it[0] == "range_lab" && it[4] == "raw" && it[5] == "0" && it[13].isEmpty() })
+            if (rows.first()[3] == "MOVE") check(rows.all { it[12].toLong() >= 0 })
+        }
+        val forward = csv.first().split(',')
+        check(forward[9].toFloat() < 0f) // Same positive-down stick coordinates as rover.
         check(game.replay(0))
         game.tick(40_000)
         val end = game.tick(48_200)
         check(end[20] == 1f && end[0] == original[0] && end[1] == original[1])
+        check((21..26).all { end[it] == original[it] }) { "Live lanes diverged from a replay of the same events" }
         check((21..25 step 2).all { end[it] > 9f && end[it + 1] in 11f..13f })
         val report = readReport(game)
         println("Simulated held-out Range Lab drive. Software times only. Comparisons at displayed precision.")

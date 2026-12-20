@@ -52,7 +52,9 @@ class UnityBridge {
     }
 
     fun read(ms: Long): FloatArray {
-        val value = stick.read(ms)
+        val value = readStick(ms)
         return floatArrayOf(value.x, -value.y)
     }
+
+    internal fun readStick(ms: Long): Stick = stick.read(ms)
 }

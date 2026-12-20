@@ -5,10 +5,11 @@
 1. Start in landscape. Use the game's left stick to complete the six five-second calibration cues. The clock runs during contact only. Finish at least two full sweeps on the fast cue. A valid fit unlocks Personalized. A rejected attempt leaves any previous valid profile intact.
 2. Set Assist Off and reset the drive. Wait for a stable frame setting and keep it unchanged for all modes. Close any panel before touching the course.
 3. Hold the stick forward through the narrow doorway. At the bend near 12 m, about 3.75 seconds at full speed, slide to the right and hold it there for at least one second. Keep the same finger down throughout the turn. Keep the view pointed forward for this measurement. This intentionally uses a strafe to isolate the left stick. Practice free look and shooting separately.
-4. Lift and choose replay. The three lanes consume the same input recording in parallel. Changing the replay camera restarts that comparison. Wait for the final table and any pending turn estimate. Capture all rows, including misses, ties and regressions. With no calibration only Raw and Standard run.
-5. Stop replay to restore the paused live position and recording. Start a new drive with Reset. Reset preserves the local profile. Calibration starts a new recording. A recording freezes after 30 seconds or at the event budget, whichever comes first. The first gameplay contact starts the clock. Cancel pauses it and clears touch ownership.
+4. While moving, the **Map** shows where Raw, Standard (One Euro) and Personalized would be from the same input. The player's view follows the applied assist. The map toggle does not stop recording. With no calibration only Raw and Standard run.
+5. Lift and choose **Replay** to see the paths and summary. Changing the replay camera restarts that comparison. Wait for the final table and any pending turn estimate. Capture all rows, including misses, ties and regressions. **Save CSV** near the live map or in replay exports the synchronized event log. For fields and units, see `docs/Movement-CSV.md` at the repository root.
+6. Stop replay to restore the paused live position and recording. Start a new drive with Reset. Reset preserves the local profile. Calibration starts a new recording. A recording freezes after 30 seconds or at the event budget, whichever comes first. The first gameplay contact starts the clock. Cancel pauses it and clears touch ownership.
 
-The app keeps the calibration profile and bounded recording in the game process only. There is no file export or transfer to Companion. Ending the process loses both. The game uses touch-only personalization. This prototype does not estimate aim or apply a correction to the look control.
+The calibration profile and bounded recording stay in the game process unless the player explicitly saves a movement CSV. The profile is not included in the CSV. Ending the process loses the profile and unsaved data. Nothing is sent to Companion. The game uses touch-only personalization. This prototype does not estimate aim or apply a correction to the look control.
 
 ## Frozen settings
 
@@ -58,6 +59,7 @@ The game thread owns one `dev.steadyplay.range.RangeEngine` instance. Pass the s
 | `cancel()`, `disconnect()` | Cancel releases all pointers and pauses. Use on focus loss and panel opening. Disconnect also resets the mode to Raw. Clear matching finger IDs on the host. |
 | `replay(mode)`, `stopReplay()` | Start comparison following the selected lane, or restore live state. A false start means no eligible recording or unavailable mode. |
 | `report()` | Read the table during replay and after completion, polling until the turn analysis finishes. |
+| `movementSnapshot()` | Capture the paired live movement log for local export. Returns null before the first movement contact. Does not consume or modify the log. |
 | `selfCheck()` | Run the known-trace bridge smoke test without touching player data. |
 
 `tick(ms)` returns one float array. Boolean fields are 0 or 1.
@@ -71,8 +73,9 @@ The game thread owns one `dev.steadyplay.range.RangeEngine` instance. Pass the s
 | 13–14 | Replay camera mode or −1, replay fraction |
 | 15–16 | Calibration status (0 idle, 1 active, 2 fitting, 3 success, 4 retry), valid profile |
 | 17–20 | Applied live mode, applied strength in percent, recording available, replay complete |
-| 21–26 | Paired replay x, z for Raw, Standard and Personalized in order. Only show the third pair with a valid profile. |
+| 21–26 | Paired comparison x, z for Raw, Standard and Personalized in order, live or replay. Show only the pairs indicated by index 28. |
 | 27 | Recording frozen. Reset to drive again. |
+| 28–29 | Comparison lane count, movement CSV available. |
 
 ## Recorded software check on 18 December 2026
 
@@ -85,3 +88,5 @@ The JVM `:core:verifyRange` run passed 10,338 bridge comparisons, the independen
 | Personalized | 0 | Yes | 2.4 cm | 0 ms | 1/1 |
 
 All three tied on doorway contacts. Both assisted modes **increased** lateral displacement on this drive. Personalized had 0.8 cm more drift than Standard and matched Raw's turn timing. Standard trailed both by 10 ms. A filter can smooth the stick while accumulating an offset in world position. This single synthetic run provides no evidence that assist improves doorway clearance, and no physical display latency or human performance was measured. Keep the original settings for replication. Any retuning requires a separate evaluation drive.
+
+Re-running the same synthetic drive after the quiet-hold update gave 2.6 cm lateral RMS for Personalized (previously 2.4 cm). Door clearance, contact counts and measured turn timing did not change. This is a regression check on the same drive, not independent confirmation.

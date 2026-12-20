@@ -56,9 +56,11 @@ class Board(context: Context) : View(context) {
         lineTo(-12f, 14f)
         close()
     }
-    private val lastX = FloatArray(SteeringMode.entries.size) { Float.NaN }
-    private val lastY = FloatArray(SteeringMode.entries.size) { Float.NaN }
-    private val lastAngle = FloatArray(SteeringMode.entries.size)
+    // One additional path for the played rover when full-strength comparisons are visible.
+    private val playedTrack = SteeringMode.entries.size
+    private val lastX = FloatArray(playedTrack + 1) { Float.NaN }
+    private val lastY = FloatArray(playedTrack + 1) { Float.NaN }
+    private val lastAngle = FloatArray(playedTrack + 1)
     private val shortLabels = listOf("Raw", "One Euro", "Personal", "Motion")
     var insights: ReplayInsights? = null
         set(value) {
@@ -70,7 +72,7 @@ class Board(context: Context) : View(context) {
     private var wobble: List<String> = emptyList()
     private var delay: List<String> = emptyList()
     private val dash = DashPathEffect(floatArrayOf(11f, 20f), 0f)
-    private val tracks = Array(SteeringMode.entries.size) { Path() }
+    private val tracks = Array(playedTrack + 1) { Path() }
     private val bounds = RectF()
     private val clip = Path()
     var drive = Drive(Lane(Raw()))
@@ -81,6 +83,7 @@ class Board(context: Context) : View(context) {
     var held = false
     var mode = SteeringMode.RAW
     var showFusion = false
+    var showLivePaths = true
     val usingFilter get() = mode != SteeringMode.RAW
     var onFrameDrawn: (() -> Unit)? = null
     private var previousTenth = -1L
@@ -253,7 +256,18 @@ class Board(context: Context) : View(context) {
         c.drawLine(166f, 122f, 205f, 122f, ink)
         c.drawLine(193f, 110f, 205f, 122f, ink)
         c.drawLine(193f, 134f, 205f, 122f, ink)
-        if (compare == null) drawRover(c, lead, 0, Palette.LIME)
+        val livePaths = compare == null && showLivePaths && drive.started && drive.comparison.isNotEmpty()
+        if (compare == null) {
+            if (livePaths) drive.comparison.forEachIndexed { i, lane ->
+                track(c, lane, i, SteeringMode.entries[i].color)
+            }
+            drawRover(c, lead, playedTrack, if (livePaths) Palette.TEXT else Palette.LIME, !livePaths)
+            if (livePaths) drive.comparison.forEachIndexed { i, lane ->
+                val radius = 37f - 7f * i
+                line(SteeringMode.entries[i].color, 2.5f)
+                c.drawCircle(lane.display.x, lane.display.y, radius, ink)
+            }
+        }
         else for (i in compare.lanes.indices) {
             if (i == SteeringMode.FUSION.ordinal && !showFusion) continue
             drawRover(c, compare.lanes[i], i, SteeringMode.entries[i].color)
@@ -354,7 +368,7 @@ class Board(context: Context) : View(context) {
         label(c, scores[result.passed][result.missed], x, y, 32f, color)
     }
 
-    private fun drawRover(c: Canvas, lane: Lane, index: Int, color: Int) {
+    private fun track(c: Canvas, lane: Lane, index: Int, color: Int) {
         val course = lane.display
         val path = tracks[index]
         if (!trackStarted || lastX[index].isNaN()) path.moveTo(Course.START_X, Course.START_Y)
@@ -363,8 +377,13 @@ class Board(context: Context) : View(context) {
             lastX[index] = course.x
             lastY[index] = course.y
         }
-        line(color, when (index) { 0 -> 7f; 1 -> 4f; else -> 2f })
+        line(color, when (index) { 0, playedTrack -> 7f; 1 -> 4f; else -> 2f })
         c.drawPath(path, ink)
+    }
+
+    private fun drawRover(c: Canvas, lane: Lane, index: Int, color: Int, trail: Boolean = true) {
+        val course = lane.display
+        if (trail) track(c, lane, index, color)
         c.save()
         c.translate(course.x, course.y)
         if (lane.stick != Stick.ZERO) lastAngle[index] = atan2(lane.stick.x, -lane.stick.y) * 180f / PI.toFloat()

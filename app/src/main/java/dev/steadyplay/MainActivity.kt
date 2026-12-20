@@ -18,6 +18,7 @@ import dev.steadyplay.course.*
 import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
 import dev.steadyplay.performance.DeviceMetrics
+import dev.steadyplay.performance.MovementExport
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -61,6 +62,7 @@ class MainActivity : Activity() {
     private lateinit var reset: Button
     private lateinit var device: Button
     private lateinit var caption: TextView
+    private lateinit var liveLegend: LinearLayout
     private lateinit var slider: SeekBar
     private lateinit var plot: ComparisonPlot
     private lateinit var bottom: FrameLayout
@@ -109,6 +111,7 @@ class MainActivity : Activity() {
     private var replayStart = 0L
     private var tracing = false
     private var active = false
+    private var preservingForExport = false
     private var level = 100
     private var mode = SteeringMode.RAW
     private val dp get() = resources.displayMetrics.density
@@ -168,7 +171,7 @@ class MainActivity : Activity() {
             toolbar.addView(hand, rowParams(0, 48, if (short) 1f else .7f))
         }
         device = button("Device") { showReport() }
-        device.contentDescription = "Device report, refresh and saved profile settings"
+        device.contentDescription = "Device report, movement logs, refresh and saved profile settings"
         guide = button("Calibrate") { toggleCalibration() }
         replay = button("Demo", true) { startReplay() }
         reset = button("Reset") { resetDrive() }
@@ -238,6 +241,20 @@ class MainActivity : Activity() {
             setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, 2)
         }
         bottom.addView(hint, FrameLayout.LayoutParams(-1, -1))
+        liveLegend = LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            for (lane in SteeringMode.entries.take(3)) {
+                addView(TextView(this@MainActivity).apply {
+                    text = if (lane == SteeringMode.PERSONALIZED) "Model" else lane.label
+                    gravity = Gravity.CENTER
+                    setSingleLine()
+                    setTextColor(lane.color)
+                    setAutoSizeTextTypeUniformWithConfiguration(9, 13, 1, 2)
+                    setPadding(px(2), 0, px(2), 0)
+                }, rowParams(0, -1, 1f))
+            }
+        }
+        bottom.addView(liveLegend, FrameLayout.LayoutParams(-1, -1))
         controls.addView(bottom, rowParams(-1, 48))
         board = Board(this)
         root.addView(body, rowParams(-1, 0, 1f))
@@ -309,7 +326,13 @@ class MainActivity : Activity() {
             }
         }
         board.mode = if (level == 0) SteeringMode.RAW else mode
-        board.drive = Drive(Lane(TimedFilter(filter, metrics), layout))
+        val references = buildList {
+            add(Lane(Raw(), layout, measureFilter = true))
+            add(Lane(OneEuro(), layout, measureFilter = true))
+            runProfile?.let { add(Lane(newLiveFilter(it), layout, measureFilter = true)) }
+        }
+        val appliedStrength = if (board.mode == SteeringMode.RAW) 0 else level
+        board.drive = Drive(Lane(TimedFilter(filter, metrics), layout), references, board.mode.ordinal, appliedStrength)
     }
 
     private fun refreshControls() {
@@ -318,7 +341,7 @@ class MainActivity : Activity() {
         val overview = comparing && board.ended
         val locked = loadingProfile || cal || comparing || board.drive.started
         val filtered = mode != SteeringMode.RAW
-        device.isEnabled = !locked || board.ended
+        device.isEnabled = !locked || board.ended || (comparing && displayTrial == null)
         device.alpha = if (device.isEnabled) 1f else .45f
         val shownCourse = board.replay?.trace?.layout ?: layout
         course.text = shownCourse.label + "  ⇄"
@@ -367,10 +390,13 @@ class MainActivity : Activity() {
             comparing -> "Drive"
             else -> "Reset"
         }
-        slider.visibility = if (filtered && !comparing && !cal) View.VISIBLE else View.INVISIBLE
+        val livePaths = board.showLivePaths && !comparing && !cal && board.drive.started
+        slider.visibility = if (filtered && !comparing && !cal && !livePaths) View.VISIBLE else View.INVISIBLE
         plot.visibility = if (comparing) View.VISIBLE else View.GONE
         slider.isEnabled = !locked
-        hint.visibility = if (!comparing && (!filtered || cal)) View.VISIBLE else View.GONE
+        liveLegend.visibility = if (livePaths) View.VISIBLE else View.GONE
+        liveLegend.getChildAt(2).visibility = if (runProfile != null) View.VISIBLE else View.GONE
+        hint.visibility = if (!comparing && !livePaths && (!filtered || cal)) View.VISIBLE else View.GONE
         hint.text = when {
             cal -> "Lift to pause"
             board.drive.started -> "Lift to stop"
@@ -383,6 +409,7 @@ class MainActivity : Activity() {
             overview -> if (board.replay?.trace?.isTutorial == true) "Scripted  ·  Full strength" else "Your run  ·  Full strength"
             displayTrial != null -> "Warm-up  ·  30 s"
             comparing -> "Horizontal input  ·  2 s"
+            livePaths -> if (runProfile != null) "Live paths · Full strength" else "Calibrate to add the model"
             board.drive.started -> "Reset to change assist"
             retry != null -> if (profile == null) "Retry · Raw or One Euro" else "Retry · Prior profile kept"
             mode == SteeringMode.FUSION -> "Experimental · Touch fallback"
@@ -680,6 +707,16 @@ class MainActivity : Activity() {
         val session = profile
         val measured = lastReport
         show(Panel(this, "Controls & device", "SteadyPlay   /   Settings").apply {
+            heading("Live movement")
+            detail("Raw, One Euro and Personalized (after calibration) use the same input. The colored paths show full-strength comparisons; the white rover uses the selected assist.")
+            if (!board.drive.started && board.replay == null) {
+                action(if (board.showLivePaths) "Hide live paths" else "Show live paths") {
+                    board.showLivePaths = !board.showLivePaths
+                    refreshControls()
+                }
+            }
+            if (board.drive.hasMovementLog) action("Save movement CSV…") { saveMovement() }
+            detail("Logs stay in memory until you save. Finish the drive or tap Replay to save the comparison.")
             heading("Touch profile")
             val side = if (preferences.right) "Right hand" else "Left hand"
             detail("$side  ·  " + if (preferences.remember) "Local saving enabled" else "Session only")
@@ -831,8 +868,15 @@ class MainActivity : Activity() {
         val replay = board.replay ?: return
         val report = summary ?: return
         show(Panel(this, "Steering comparison", replay.trace.layout.label + "   /   Results").apply {
+            if (board.drive.hasMovementLog) action("Save movement CSV…") { saveMovement() }
             results(replay, report)
         })
+    }
+
+    private fun saveMovement() {
+        val snapshot = board.drive.movementLog() ?: return
+        preservingForExport = true
+        MovementExport.save(this, snapshot, "steadyplay-rover.csv")
     }
 
     private val frame = Runnable {
@@ -886,12 +930,13 @@ class MainActivity : Activity() {
             }
             run.started && !board.ended -> {
                 val at = run.elapsed(now)
-                val position = run.lane.preview(at)
+                val position = run.preview(at)
                 pad.assisted = if (pad.held && board.usingFilter) run.lane.stick else null
                 board.elapsed = at
                 if (at == RUN_LIMIT_MS || position.finished || run.full) {
                     run.finish(now)
                     board.elapsed = run.last?.ms ?: at
+                    run.preview(board.elapsed)
                     board.ended = true
                     pad.cancel()
                     stopCollection()
@@ -906,6 +951,10 @@ class MainActivity : Activity() {
         super.onResume()
         metrics.requestRefresh(fastRefresh, preferredHz)
         active = true
+        if (preservingForExport) {
+            board.replay?.let { replayStart = SystemClock.uptimeMillis() - it.positionMs }
+            preservingForExport = false
+        }
         getSystemService(DisplayManager::class.java)?.registerDisplayListener(rotations, null)
         if (slot != currentSlot()) bindSlot()
         schedule()
@@ -920,7 +969,7 @@ class MainActivity : Activity() {
         board.keepScreenOn = false
         board.removeCallbacks(frame)
         tracing = false
-        if (board.replay != null || board.drive.started || fitting != null) resetDrive()
+        if (!preservingForExport && (board.replay != null || board.drive.started || fitting != null)) resetDrive()
         super.onPause()
     }
 

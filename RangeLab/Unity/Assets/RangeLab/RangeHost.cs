@@ -14,16 +14,19 @@ namespace RangeLab
         readonly int[] fingers = { -1, -1, -1 };
         readonly Dictionary<Button, Rect> buttons = new Dictionary<Button, Rect>();
         enum Button { Controls, Close, Raw, Standard, Personal, Strength, Calibrate, Begin, Cancel,
-                      Reset, Replay, Back, Camera0, Camera1, Camera2 }
+                      Reset, Replay, Back, Camera0, Camera1, Camera2, Map, Export }
         int buttonOwner = -1, sequence = -1, ack = -1, requested, strength = 75, hits;
         Button pressed;
         bool focused, paused, active, connected, overlayOpen, local, confirm;
+        bool showMap = true;
         long nextShot, hitUntil, readAt;
         string prompt = "", result = "", error = "";
-        float[] state = new float[28];
+        float[] state = new float[30];
         bool Calibrating => state[15] == 1 || state[15] == 2;
         bool Calibrated => state[16] == 1;
         bool PlayingBack => state[13] >= 0;
+        int LaneCount => (int)state[28];
+        bool HasMovement => state[29] > 0;
         const float H = 720, Radius = 108;
         float W, scale;
         Vector2 offset, stick;
@@ -277,6 +280,18 @@ namespace RangeLab
         void InvokeAction(Button button)
         {
             if (button == Button.Strength) return;
+            if (button == Button.Map) { showMap = !showMap; return; }
+            if (button == Button.Export)
+            {
+                using (var snapshot = engine.Call<AndroidJavaObject>("movementSnapshot"))
+                using (var player = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = player.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var export = new AndroidJavaClass("dev.steadyplay.performance.MovementExport"))
+                {
+                    if (snapshot != null) export.CallStatic("save", activity, snapshot, "steadyplay-range-lab.csv");
+                }
+                return;
+            }
             ClearHands();
             switch (button)
             {

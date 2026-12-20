@@ -13,6 +13,7 @@ fun main() {
     AdapterChecks.runAll()
     TrialChecks.runAll()
     MatrixChecks.runAll()
+    MovementChecks.runAll()
     println("PASS  7 course physics checks")
     val stick = Stick.normalized(3f, 4f)
     check(stick == Stick(.6f, .8f))

@@ -1,6 +1,8 @@
 package dev.steadyplay.course
 
 import dev.steadyplay.input.*
+import dev.steadyplay.performance.MovementLog
+import dev.steadyplay.performance.MovementReading
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -72,13 +74,15 @@ data class Trace(
 }
 
 /** A lane consumes samples, never frames. Preview ticks must not commit beyond batched touches. */
-class Lane(private val filter: SteeringFilter, val layout: CourseLayout = CourseLayout.SWITCHBACK) {
+class Lane(private val filter: SteeringFilter, val layout: CourseLayout = CourseLayout.SWITCHBACK,
+           private val measureFilter: Boolean = false) {
     private val state = Course(layout)
     val display = Course(layout)
     private var latest = Stick.ZERO
     var stick = Stick.ZERO
         private set
     private var committedMs = 0L
+    private var filterNs: Long? = null
 
     init { filter.reset() }
 
@@ -87,9 +91,21 @@ class Lane(private val filter: SteeringFilter, val layout: CourseLayout = Course
         integrate(state, sample.ms)
         committedMs = sample.ms
         if (sample.contact == Contact.DOWN || sample.released) filter.reset()
-        latest = if (sample.released) Stick.ZERO else filter.apply(sample)
+        filterNs = null
+        latest = when {
+            sample.released -> Stick.ZERO
+            measureFilter && sample.contact == Contact.MOVE -> {
+                val start = System.nanoTime()
+                filter.apply(sample).also { filterNs = System.nanoTime() - start }
+            }
+            else -> filter.apply(sample)
+        }
         stick = latest
     }
+
+    internal fun movement(includeTiming: Boolean = false) = MovementReading(latest, state.x, state.y,
+        filterNs.takeIf { includeTiming },
+        state.passed, state.missed, state.elapsedMs.takeIf { state.finished })
 
     // Apply the quiet-contact response on the physics clock. Once the output
     // settles it remains constant. No extra samples enter the trace.
@@ -137,16 +153,22 @@ class Replay(val trace: Trace, val lanes: List<Lane>) {
     }
 }
 
-/** Single in-memory recording, capped by time and sample count. */
-class Drive(val lane: Lane) {
+/** Single in-memory input recording. Optional full-strength lanes run on the same events. */
+class Drive(val lane: Lane, val comparison: List<Lane> = emptyList(),
+            private val playedMode: Int = 0, private val strength: Int = 0) {
     private val events = ArrayList<Sample>()
+    private val movement = if (comparison.isEmpty()) null else
+        MovementLog("rover_${lane.layout.name.lowercase()}", comparison.size)
     private var start: Long? = null
     val started get() = start != null
     val last get() = events.lastOrNull()
     var closed = false
         private set
     val full get() = events.size >= 16384
+    val hasMovementLog get() = movement?.hasEvents == true
     fun elapsed(now: Long) = start?.let { (now - it).coerceIn(last?.ms ?: 0L, RUN_LIMIT_MS) } ?: 0L
+
+    init { require(comparison.all { it.layout == lane.layout }) }
 
     fun record(uptime: Long, stick: Stick, contact: Contact, motion: Motion? = null) {
         if (closed || (contact == Contact.MOVE && last?.released == true)) return
@@ -159,8 +181,18 @@ class Drive(val lane: Lane) {
             Sample(elapsed(uptime), Stick.ZERO, Contact.CANCEL)
         } else Sample(elapsed(uptime), stick, contact, motion)
         lane.accept(sample)
+        for (other in comparison) if (other !== lane) other.accept(sample)
+        movement?.record(sample.ms, sample.contact.name, playedMode, strength) { comparison[it].movement(true) }
         events.add(sample)
     }
+
+    fun preview(at: Long): Course {
+        val primary = lane.preview(at)
+        for (other in comparison) if (other !== lane) other.preview(at)
+        return primary
+    }
+
+    fun movementLog() = movement?.snapshotAt(last?.ms ?: 0L) { comparison[it].movement() }
 
     fun finish(now: Long): Trace {
         if (!closed) record(now, Stick.ZERO, Contact.CANCEL)

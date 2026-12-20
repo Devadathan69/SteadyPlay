@@ -15,8 +15,12 @@ fun fit(samples: List<MarkedSample>): FitResult = when (val data = trainingSet(s
 /** Each live run and each replay lane needs its own history. V1 profiles are touch only. */
 fun newFilter(profile: Profile, useMotion: Boolean = false) = PersonalizedFilter(profile, useMotion)
 
-/** New player-facing response. Keep newFilter() as the frozen V2 benchmark. */
+/** Player-facing response. Keep newFilter() as the frozen V2 benchmark. */
 fun newLiveFilter(profile: Profile): SteeringFilter =
+    PersonalizedFilter(profile, motionFallback = false, followCorrections = true, quietHold = true)
+
+/** Frozen 0.3 response for comparisons with the previous shipping filter. */
+fun previousLiveFilter(profile: Profile): SteeringFilter =
     PersonalizedFilter(profile, motionFallback = false, followCorrections = true)
 
 /** Frozen original response for reproducible paired comparison. */
@@ -26,10 +30,11 @@ class PersonalizedFilter internal constructor(
     private val profile: Profile,
     val motionFallback: Boolean,
     private val legacy: Boolean = false,
-    followCorrections: Boolean = false
+    followCorrections: Boolean = false,
+    private val quietHold: Boolean = false
 ) : SteeringFilter {
     private val window = TouchWindow(profile.quality.jitter)
-    private val slowStroke = if (followCorrections) SlowStroke(profile.quality.jitter) else null
+    private val slowStroke = if (followCorrections) SlowStroke(profile.quality.jitter, quietHold) else null
     private var previous: Sample? = null
     private var output = Stick.ZERO
     private var cutoff = HOLD_HZ
@@ -114,7 +119,11 @@ class PersonalizedFilter internal constructor(
             // Average the vector, not the speed: repeated opposing motions cancel.
             val correction = ((hypot(activity.x, activity.y) - .009 - .16 * noise) / .015).coerceIn(0.0, 1.0)
             val fast = delta >= stepThreshold || (features != null && features[0] > maxOf(.18, 5 * noise) && features[2] > .85)
-            cutoff = if (fast) TURN_HZ else .74 + correction * 1.65 + confidence * evidence.pow(3) * 23.0
+            // Strengthen smoothing on steady contact, not on clear translations.
+            val moving = ((drift / noise - .50) / .8).coerceIn(0.0, 1.0)
+            val steady = slowStroke?.holdEvidence ?: 0.0
+            val holdHz = .74 - .20 * steady * (1 - moving * moving * (3 - 2 * moving))
+            cutoff = if (fast) TURN_HZ else holdHz + correction * 1.65 + confidence * evidence.pow(3) * 23.0
             // Only increase response to an established slow correction. Keep the
             // fast path intact and never extrapolate beyond the measured stick.
             if (correctionFloor != null) cutoff = maxOf(cutoff, correctionFloor)
@@ -131,7 +140,8 @@ class PersonalizedFilter internal constructor(
         return when {
             age <= grace.toLong() || latest == last.stick -> latest
             age >= 770L -> last.stick
-            else -> approach(latest, last.stick, age - grace.toLong())
+            // With no new observation there is no measured oscillation to reject.
+            else -> approach(latest, last.stick, age - grace.toLong(), if (quietHold) maxOf(cutoff, .74) else cutoff)
         }
     }
 

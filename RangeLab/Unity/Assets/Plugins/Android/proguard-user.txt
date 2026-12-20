@@ -1,2 +1,3 @@
 -keep class dev.steadyplay.range.RangeEngine { public *; }
 -keep class dev.steadyplay.range.CompanionLink { public *; }
+-keep class dev.steadyplay.performance.MovementExport { public static void save(...); }

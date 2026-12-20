@@ -5,6 +5,7 @@ import dev.steadyplay.course.ReplayInsights
 import dev.steadyplay.course.Trace
 import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
+import dev.steadyplay.performance.MovementReading
 import dev.steadyplay.sdk.UnityBridge
 import java.util.Base64
 import java.util.Locale
@@ -33,7 +34,7 @@ internal data class DriveEvent(val time: Long, val id: Int, val kind: Int, val p
                                val x: Float, val y: Float)
 
 /** All three replays start at (0,0) looking along +Z. No world feedback enters filtering. */
-internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?) {
+internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?, private val measure: Boolean = false) {
     private val bridge = UnityBridge()
     private var strength = 0f
     private var activeMove: Int? = null
@@ -43,6 +44,7 @@ internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?) {
     private var lastLookY = 0f
     private var time = 0L
     private var step = 0L
+    private var updateNs: Long? = null
 
     var x = 0f
         private set
@@ -78,6 +80,10 @@ internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?) {
 
     fun value() = bridge.read(time)
 
+    fun movement(includeTiming: Boolean = false) = MovementReading(bridge.readStick(time), x, z,
+        updateNs.takeIf { includeTiming }, doorContacts = contacts, doorCleared = cleared,
+        lateralRmsCm = drift?.times(100))
+
     fun event(e: DriveEvent) {
         advance(e.time)
         when (e.kind) {
@@ -89,7 +95,11 @@ internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?) {
                         activeMove = e.id
                         bridge.begin(e.id, time, rawX, rawY, strength)
                     }
-                    DRAG -> bridge.move(e.id, time, rawX, rawY)
+                    DRAG -> if (measure) {
+                        val start = System.nanoTime()
+                        bridge.move(e.id, time, rawX, rawY)
+                        updateNs = System.nanoTime() - start
+                    } else bridge.move(e.id, time, rawX, rawY)
                     else -> {
                         activeMove = null
                         if (e.phase == CANCEL) bridge.cancel() else bridge.end(e.id, time)
@@ -118,8 +128,8 @@ internal class RangeLane(mode: Int, level: Int, profile: LocalProfile?) {
         while (step + STEP_MS <= stop) {
             step += STEP_MS
             if (activeMove != null) {
-                val v = bridge.read(step)
-                move(v[0], v[1])
+                val v = bridge.readStick(step)
+                move(v.x, -v.y)
             }
         }
         time = stop

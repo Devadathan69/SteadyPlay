@@ -8,6 +8,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
+import dev.steadyplay.performance.MovementExport
 import dev.steadyplay.range.CompanionLink
 
 /** Optional native demo host. All gesture ownership, simulation and acknowledgements stay on main. */
@@ -23,7 +24,7 @@ class RangeActivity : Activity() {
         window.attributes = window.attributes.apply { preferredRefreshRate = 60f }
         link = CompanionLink(this)
         bay = BayView(this)
-        hud = RangeHud(this, bay, link)
+        hud = RangeHud(this, bay, link) { MovementExport.save(this, it, "steadyplay-range-lab.csv") }
         setContentView(FrameLayout(this).apply {
             addView(bay)
             addView(hud)

@@ -20,7 +20,8 @@ The separate [Range Lab project](RangeLab/README.md) includes a native SteadyPla
 2. Tap **Demo** for a scripted run on the selected course. It does not train a profile. Tap **Drive** to return to the controls.
 3. Choose **Assist off** for Raw or tap it to select **One Euro**, the generic speed-adaptive filter. For personal steering, tap **Calibrate** and follow the gold ring for six five-second cues. Rest at center, hold up, right and left, then follow the slow and fast sweeps. Lift to pause. A successful on-device fit selects **Personalized**. A failed retry keeps the previous compatible profile.
 4. Set assist strength before driving. Zero gives raw input. **Motion** is experimental and appears only after a qualifying sensor fit. It falls back to touch when readings are absent or unreliable.
-5. Drag up through the first two gates, turn right and steer through three more to the dock. Lift to stop movement. The run clock continues up to 30 seconds. Use **Reset** to clear the drive and change controls, or **Replay** to compare the recorded events.
+5. Drag up through the first two gates, turn right and steer through three more to the dock. Lift to stop movement. While you play, the colored paths compare Raw, One Euro and (after calibration) Personalized using the same input. The white rover uses your selected mode and strength. **Device → Hide live paths** hides the overlay before a drive without stopping the comparison or logging.
+6. The run clock continues up to 30 seconds. Finish or choose **Replay**, then use **Device → Save movement CSV…** to export the synchronized streams. **Replay → Compare results** shows the summary and offers the same export. **Reset** clears the drive. See `docs/Movement-CSV.md` for the CSV fields.
 
 ## Read the results
 
@@ -37,11 +38,11 @@ Repeat three times per mode in alternating order under comparable conditions. If
 
 ## Profiles and privacy
 
-Hand, course and the 60 Hz or highest-rate preference persist locally. Touch profiles default to session only. On a personal device, **Device** offers **Remember profiles on this phone**. After confirmation the app saves fitted touch parameters separately for each hand and display rotation in private storage. A matching profile can reload when you return. Use **Delete current profile** for one slot or **Turn off saving and erase profiles** for all slots. Raw touch recordings, sensor readings and experimental motion coefficients stay in memory. Keep profile saving off on shared and competition phones. Copy reports only when appropriate for the device and participant.
+Hand, course and the 60 Hz or highest-rate preference persist locally. Touch profiles default to session only. On a personal device, **Device** offers **Remember profiles on this phone**. After confirmation the app saves fitted touch parameters separately for each hand and display rotation in private storage. A matching profile can reload when you return. Use **Delete current profile** for one slot or **Turn off saving and erase profiles** for all slots. The bounded gameplay log stays in memory until you choose to export processed stick positions, simulation coordinates and metrics. Calibration samples, touchscreen coordinates, sensor readings and experimental motion coefficients are not in the CSV. Keep profile saving off on shared and competition phones. Export only when appropriate for the device and participant.
 
 ## Evidence so far
 
-The [frozen V2 benchmark](docs/Replay-Benchmark.md) is historical. In 29 held-out joystick simulations derived from touchscreen drawings, median hold RMS was 0.014233 for V2 and 0.018048 for tuned One Euro. Seven replays got worse, the bootstrap interval includes no improvement, and every mode cleared all 145 gates. A shared profile and disabled classifier produced similar aggregate results. The v0.3.0 live response adds a slow-correction rule. It needs fresh evaluation. These simulations cannot establish player benefit, sensor benefit or iQOO performance.
+In 29 held-out joystick simulations derived from touchscreen drawings, the current Personalized filter slightly reduced median hold wobble vs the previous live filter (0.014486 → 0.014428), but slow-tracking error increased (0.034691 → 0.035138). Both matched Raw's scripted turn timing. The current filter was 20.1% lower than tuned One Euro on median wobble, but that bootstrap interval includes no improvement. Every mode cleared all 145 gates. See `docs/Replay-Benchmark.md` for details. These simulations do not establish player benefit, sensor benefit or iQOO performance.
 
 See [simulation provenance](docs/Touch-Replay-Method.md), [auxiliary data and licenses](docs/External-Data.md) and the [earlier Xiaomi 15 report for v0.1.2](docs/Xiaomi-15-QA.md).
 
@@ -81,7 +82,7 @@ The [JVM checks](checks/Verify.kt) cover course physics, the 7,020 ms clean Swit
 
 1. Launch in airplane mode. With no profile, play **Demo** on Switchback. Check both lanes finish and pass all five gates. Repeat on Precision and check the two shifted openings. Tap **Restart**, compare scores, then **Drive**.
 2. Drive with one finger, add a second and lift the first. Verify movement stops. Try zero and full strength on separate runs. Replay a drive twice and compare the gate counts and copied summaries. Background the app mid-drive and return to a cleared run.
-3. Lift during a calibration and check progress pauses. Finish all six prompts, then cancel a recalibration and confirm the previous profile remains available. Replay a new drive and inspect the personal lane. A braced phone may yield touch only.
+3. Lift during calibration and check progress pauses. Finish all six prompts, then cancel a recalibration and confirm the previous profile remains available. Drive with three live paths, save a movement CSV, and check for three rows per event with the same `event_index` and `elapsed_ms`. Replay the drive and inspect the personal lane. A braced phone may yield touch only.
 4. On a personal test device, check session-only rotation, opt-in saving, relaunch, opposite hand, reverse orientation, return to the matching slot and both deletion options using disposable test profiles. Verify the old profile cannot return after deletion.
 5. Run the [display checks](#check-display-performance) and compare live drives at the same requested rates. Keep the device, build and test conditions with the measurements.
 

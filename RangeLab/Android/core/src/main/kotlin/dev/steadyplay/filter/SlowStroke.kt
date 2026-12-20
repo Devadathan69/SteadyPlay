@@ -13,14 +13,21 @@ import kotlin.math.sqrt
  * and a long, almost linear part of very slow involuntary motion can pass.
  * These thresholds are engineering choices, not validated clinical cutoffs.
  */
-internal class SlowStroke(jitter: Double) {
+internal class SlowStroke(jitter: Double, private val assessHold: Boolean = false) {
     private val samples = ArrayDeque<Sample>(SPAN.toInt() + 2)
     private val minimumTravel = maxOf(.005, jitter)
 
-    fun reset() = samples.clear()
+    var holdEvidence = 0.0
+        private set
+
+    fun reset() {
+        samples.clear()
+        holdEvidence = 0.0
+    }
 
     /** Called only on active contacts. Caller clears history on release and large steps. */
     fun observe(sample: Sample): Double {
+        holdEvidence = 0.0
         val last = samples.lastOrNull()
         if (last != null) {
             when (sample.ms - last.ms) {
@@ -65,7 +72,13 @@ internal class SlowStroke(jitter: Double) {
         if (variance <= 1e-10) return 0.0
         val explained = 12 * (covX * covX + covY * covY)
         val travel = sqrt(12 * explained) // fitted stick radii over this window
-        val straight = ((explained / variance - .945) / .045).coerceIn(0.0, 1.0)
+        val coherence = explained / variance
+        if (assessHold) {
+            // Little of the motion follows a line over the full window. Keep any
+            // coherent translation on the original response, even below the noise floor.
+            holdEvidence = ((.42 - coherence) / .35).coerceIn(0.0, 1.0)
+        }
+        val straight = ((coherence - .945) / .045).coerceIn(0.0, 1.0)
         val moving = ((travel - minimumTravel) / minimumTravel).coerceIn(0.0, 1.0)
         val slow = ((.24 - travel) / .06).coerceIn(0.0, 1.0)
         return 3.25 * straight * moving * slow

@@ -17,7 +17,7 @@ With USB debugging already authorized on Windows, run these from the RangeLab di
 2. Open **SteadyPlay Companion** and tap **Start session**. Grant Display over other apps to Companion if you choose. Return to Companion, then tap **Open Range Lab**. The edge handle appears after the focused game confirms the initial Raw request.
 3. Tap the handle. Request **Personalized** before calibration to demonstrate the explicit Standard fallback. Check both requested and applied values. Set strength, then **Close Panel** to play. All active contacts are cancelled when the panel opens. Touch down again to resume.
 4. Choose **Calibrate** in the game and follow six cues for 30 seconds of contact with the left thumb. The final cue needs quick left-right sweeps. Lifting pauses the countdown. A valid fit updates the applied mode. A zero-strength request always uses Raw. A new calibration clears the current recording. Closing the game process loses the profile and recording.
-5. For a measured drive, select **Assist Off**, close the panel, tap **Reset** and move through the doorway. Keep looking forward and slide the same thumb right at the bend, about 3.75 seconds into a full-speed forward hold. Keep the rightward stick position for at least one second. Lift, tap **Replay**, and wait for the table. Each POV button restarts the same recorded inputs. A look-only turn does not give a movement-stick turn time.
+5. For a measured drive, select **Assist Off**, close the panel, tap **Reset** and move through the doorway. The **Map** shows Raw, Standard (One Euro) and Personalized positions from the same input while you play. Keep looking forward and slide the same thumb right at the bend, about 3.75 seconds into a full-speed forward hold. Keep the rightward stick position for at least one second. Lift, tap **Replay**, and wait for the table. Use **Save CSV** beside the live map or in replay to export the synchronized movement log. Each POV button restarts the same recorded inputs. A look-only turn does not give a movement-stick turn time.
 6. Switch away. The overlay must disappear. Reopening the game starts the link in Raw. **End Session** removes the handle and requires a fresh start in Companion. If access is denied, local **In-game controls** allow testing. Identify this as offline control in any demo.
 
 ## Scope
@@ -25,7 +25,7 @@ With USB debugging already authorized on Windows, run these from the RangeLab di
 | Component | Responsibility |
 | --- | --- |
 | Android/app | Kotlin Companion launcher, original rover, user consent, bound service and one tightly bounded overlay |
-| Android/core | Unmodified UnityBridge and SteadyPlay filters plus RangeEngine, movement ownership, calibration and replay |
+| Android/core | UnityBridge and SteadyPlay filters plus RangeEngine, movement ownership, calibration, live comparison and replay |
 | Android/gamebridge | Explicit foreground binding and acknowledgements over Android Messenger |
 | Unity | Unity 6.3 LTS, URP, ARM64 IL2CPP, runtime arena, manual raycast, blaster, Android touch and HUD |
 | Android/portable | Android OpenGL ES test renderer used for early phone checks, same game application ID as Unity |
