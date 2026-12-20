@@ -14,7 +14,10 @@ class MotionSource(private val activity: Activity) {
     private var listener: SensorEventListener? = null
     private var buffer = MotionBuffer(0)
 
-    fun start() {
+    fun start() = start(10_000)
+
+    fun start(periodUs: Int) {
+        require(periodUs >= 0)
         if (listener != null) return
         // System.nanoTime is Android's nanosecond uptime clock. Read it second to err on
         // the causal side of clock-read skew; resync after sleep on every new session.
@@ -41,8 +44,10 @@ class MotionSource(private val activity: Activity) {
         for (type in intArrayOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_ACCELEROMETER)) {
             try {
                 val sensor = sensors.getDefaultSensor(type) ?: continue
-                // 100 Hz requested, no batching. Default delivery is on the main looper.
-                sensors.registerListener(events, sensor, 10_000, 0)
+                val ok = try {
+                    sensors.registerListener(events, sensor, periodUs, 0)
+                } catch (_: SecurityException) { false }
+                if (!ok && periodUs < 5000) sensors.registerListener(events, sensor, 5000, 0)
             } catch (_: SecurityException) {
                 // Restricted sensor: keep measuring the other one; pairing requires both.
             }

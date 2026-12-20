@@ -20,7 +20,7 @@ internal class SensorHistory {
         fun screenY(rotation: Int) = when (rotation) { 1 -> x; 2 -> -y; 3 -> -x; else -> y }
     }
 
-    private val ring = Array(64) { Reading() }
+    private val ring = Array(256) { Reading() }
     private var count = 0L
     private var first = 0L
     private var last = 0L
