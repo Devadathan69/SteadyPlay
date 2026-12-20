@@ -43,6 +43,10 @@ class LabActivity : Activity() {
     private var pair = 0
     private var first: String? = null
     private var lastResult = ""
+    private var comparison = emptyList<Lane>()
+    private var tapTicks = emptyList<Int>()
+    private var viewingComparison = false
+    private var lastTask: Task? = null
     private var training = ""
     private var busy = false
     private var atHome = true
@@ -55,6 +59,9 @@ class LabActivity : Activity() {
             isMotionEventSplittingEnabled = false
         }
         setContentView(root)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
+        }
         home()
     }
 
@@ -97,6 +104,7 @@ class LabActivity : Activity() {
     private fun clear() {
         trial?.stop(); trial = null
         root.removeAllViews()
+        viewingComparison = false
         atHome = false
     }
 
@@ -111,10 +119,10 @@ class LabActivity : Activity() {
             }
             action("Precision trial  ·  10 s", true) { run(Task.TRIAL) }
             action("Free practice and live metrics") { run(Task.PRACTICE) }
-            action("Live pair  ·  Raw vs ${selected.name}") {
-                if (selected === Response.raw) settings() else live()
-            }
-            if (lastResult.isNotEmpty()) action("Last report") { results(lastResult) }
+            if (selected === Response.raw) action("Choose a response for live comparison") { settings() }
+            else action("Live pair  ·  Raw vs ${selected.label()}") { live() }
+            if (lastResult.isNotEmpty()) action("Last report") { results(lastResult,lastTask) }
+            if (comparison.isNotEmpty()) action("Compare last replay") { compare() }
         }
         column(1f,true).apply {
             line("Steering: ${selected.label()}",20,TEXT)
@@ -184,7 +192,7 @@ class LabActivity : Activity() {
             line(if (paired) "Live ${if (first == null) 1 else 2}/2: ${response.label()}" else task.title,20,TEXT)
             line(task.instruction,14)
             action(if (task == Task.PRACTICE) "Finish practice" else "Cancel") {
-                if (task == Task.PRACTICE) results("${response.label()}\n${device.report()}") else home()
+                if (task == Task.PRACTICE) results("${response.label()}\n${view.metrics()}") else home()
             }
             metrics = line("Measuring…",13,CYAN)
         }
@@ -258,26 +266,75 @@ class LabActivity : Activity() {
     private fun score(data: Recording, response: Response, paired: Boolean): String {
         fun replay(r: Response) = PrecisionTrial.replay(data.samples,data.taps,r.create())
         val raw = replay(Response.raw)
-        val hold = stability.observe(raw.subList(160,390))
+        val hold = if (data.taps.any { it.ms < 1950 }) null else stability.observe(raw.subList(160,390))
         offer = hold?.offerMore == true
         val summary = if (hold == null) "Hold excluded: keep the stick steady and up." else
-            "Raw hold RMS ${hold.rms.f(4)} · ${hold.reversalsPerSec.f(1)} reversals/s · ${hold.change?.let { "change ${it.f(4)}" } ?: "learning baseline"}"
+            "Raw hold RMS ${hold.rms.f(4)} · ${hold.reversalsPerSec.f(1)} reversals/s · Directional coherence ${hold.coherence.f(2)} · ${hold.change?.let { "change ${it.f(4)}" } ?: "learning baseline"}"
         val lanes = if (paired) listOf(response) else (choices()+response).distinctBy { it.label() }
+        val paths = mutableListOf<Lane>()
+        val rows = lanes.joinToString("\n\n") {
+            val path = if (it === Response.raw) raw else replay(it)
+            val evidence = PrecisionTrial.score(path,data.taps)
+            val tag = if (it.label() == tune?.selected?.response?.label()) " (AutoTune)" else ""
+            if (!paired) paths += Lane(it.label()+tag,path)
+            "${it.label()}$tag\n${evidence.summary()}"
+        }
+        if (!paired) {
+            comparison = paths
+            tapTicks = data.taps.map { (it.ms/5).toInt() }
+        }
         return (if (paired) "Live response: ${response.label()}" else "Same input replay · live ${response.label()}") +
-            "\n$summary\n\n" + lanes.joinToString("\n\n") {
-                val evidence = PrecisionTrial.score(if (it === Response.raw) raw else replay(it),data.taps)
-                val tag = if (it.label() == tune?.selected?.response?.label()) " (AutoTune)" else ""
-                "${it.label()}$tag\n${evidence.summary()}"
-            } + "\n\nLateral RMS in stick-seconds. Turn time starts at the cue. Kick and overshoot in stick radii."
+            "\n$summary\n\n$rows\n\nLateral RMS in stick-seconds. Turn time starts at the cue. Kick and overshoot in stick radii."
+    }
+
+    private fun compare() {
+        clear(); viewingComparison = true
+        val plot = ReplayView(this,comparison,tapTicks)
+        lateinit var title: TextView
+        lateinit var readout: TextView
+        fun read() {
+            val t = plot.tick
+            val lane = comparison[plot.lane]
+            title.text = lane.label
+            readout.text = "${(t*.005).f(3)} s  ·  Horizontal: ${comparison[0].horizontal[t].f()} / ${lane.horizontal[t].f()}"
+        }
+        column(.65f).apply {
+            readout = line("",16,TEXT)
+            addView(plot,LinearLayout.LayoutParams(-1,dp(196)))
+            addView(SeekBar(context).apply {
+                contentDescription = "Replay time"
+                max = 1999; progress = plot.tick
+                progressTintList = ColorStateList.valueOf(LIME)
+                thumbTintList = progressTintList
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onStartTrackingTouch(bar: SeekBar) = Unit
+                    override fun onStopTrackingTouch(bar: SeekBar) = Unit
+                    override fun onProgressChanged(bar: SeekBar, progress: Int, user: Boolean) {
+                        plot.tick = progress; read()
+                    }
+                })
+            },LinearLayout.LayoutParams(-1,dp(48)))
+        }
+        column(.35f,true).apply {
+            line(comparison.first().label,18,CYAN)
+            title = line("",18,LIME)
+            read()
+            line("Vertical marks show taps. The corridor ends at 7 s, before the nudge and turn.",14)
+            if (comparison.size > 2) action("Next response",true) {
+                plot.lane = plot.lane%(comparison.size-1)+1; read()
+            }
+            action("Back to lab") { home() }
+        }
     }
 
     private fun results(text: String, task: Task? = null) {
-        clear(); lastResult = text
+        clear(); lastResult = text; lastTask = task
         column(.68f).apply {
             line(task?.title ?: "Session report",24,TEXT)
             line(text,15)
         }
         column(.32f,true).apply {
+            if (task == Task.TRIAL && text.startsWith("Same input")) action("Compare paths") { compare() }
             action("Back to lab",true) { home() }
             if (task == Task.CALIBRATE && profile != null) action("Run AutoTune") { run(Task.VALIDATE) }
             if (task != null) action("Repeat task") { run(task) }
@@ -289,8 +346,10 @@ class LabActivity : Activity() {
     }
 
     @Deprecated("Activity back navigation")
-    override fun onBackPressed() {
-        if (atHome || busy) finish() else home()
+    override fun onBackPressed() = back()
+
+    private fun back() {
+        if (atHome || busy) finish() else if (viewingComparison && lastTask == Task.TRIAL) results(lastResult,lastTask) else home()
     }
 
     override fun onPause() {

@@ -22,7 +22,7 @@ internal enum class Task(val title: String, val duration: Long, val instruction:
     CALIBRATE("Calibration", Calibration.TOTAL_MS, "Follow the ring for six cues. Lift to pause, then touch to resume."),
     VALIDATE("AutoTune", AutoTune.DURATION, "Follow the ring: up, nudge, right. Repeat three times without lifting."),
     GRIP("GripSync", 10000, "Hold up. Tap the pad with another finger about once every half second. Aim for 12 taps."),
-    TRIAL("Precision trial", PrecisionTrial.DURATION, "Hold up. Tap when prompted. Follow the nudge and turn without lifting.")
+    TRIAL("Precision trial", PrecisionTrial.DURATION, "Hold up. Tap the pad every half second when prompted. Follow the ring without lifting.")
 }
 
 internal class Recording {
@@ -72,6 +72,8 @@ internal class TrialView(host: Activity, private val task: Task, response: Respo
         device.stop()
     }
 
+    fun metrics() = "${device.report()}\n${native.contactReport()}"
+
     private fun progress(now: Long) = if (task == Task.CALIBRATE) record.calibration.progress(now)
         else if (start < 0) 0 else (now-start).coerceAtLeast(0)
 
@@ -111,13 +113,16 @@ internal class TrialView(host: Activity, private val task: Task, response: Respo
             if (!isAttachedToWindow) return@post
             stop()
             if (success) sense?.play(Pulse.COMPLETE)
-            done(if (success) record else null, device.report())
+            done(if (success) record else null, metrics())
         }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (finished || radius <= 0) return false
-        if (!native.held && hypot(event.x-cx,event.y-cy) > radius*1.26f) return false
+        if (!native.held) {
+            val i = event.actionIndex
+            if (hypot(event.getX(i)-cx,event.getY(i)-cy) > radius*1.26f) return false
+        }
         return native.dispatch(this,event,cx,cy,radius)
     }
 
@@ -203,7 +208,7 @@ internal class TrialView(host: Activity, private val task: Task, response: Respo
         device.drawn(System.nanoTime()-before)
         if (now >= nextReport) {
             nextReport = now+device.active.reportMs
-            val summary = device.report()
+            val summary = metrics()
             post { if (!finished) report(summary) }
         }
         postInvalidateOnAnimation()

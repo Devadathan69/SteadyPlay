@@ -49,6 +49,18 @@ class LabChecks : Instrumentation() {
             val event = MotionEvent.obtain(start,start+t,action,v.width*.332f+r*(s.x+.018f*sin(t*.06f)),v.height*.545f+r*s.y,0)
             v.dispatchTouchEvent(event)
             event.recycle()
+            if (duration == PrecisionTrial.DURATION && t in 2000..6400 && t%500 == 0L) {
+                val ids = Array(2) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+                val coords = arrayOf(MotionEvent.PointerCoords().apply {
+                    x = v.width*.332f+r*s.x; y = v.height*.545f+r*s.y
+                },MotionEvent.PointerCoords().apply { x = v.width*.814f; y = v.height*.68f })
+                for (a in listOf(MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP)) {
+                    val press = MotionEvent.obtain(start,start+t,a or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT),
+                        2,ids,coords,0,0,1f,1f,0,0,InputDevice.SOURCE_TOUCHSCREEN,0)
+                    v.dispatchTouchEvent(press)
+                    press.recycle()
+                }
+            }
         }
         true
     }
@@ -67,6 +79,14 @@ class LabChecks : Instrumentation() {
             gesture(10000,PrecisionTrial::target)
             see("Same input replay")
             see("(AutoTune)")
+            see("Secondary presses 9")
+            see("/9)")
+            click("Compare paths")
+            click("Next response")
+            await("scrub replay") { views ->
+                views.filterIsInstance<SeekBar>().singleOrNull()?.apply { progress = 1600 } != null
+            }
+            see("8.000 s")
             click("Back to lab")
             click("Live pair")
             gesture(10000,PrecisionTrial::target)
