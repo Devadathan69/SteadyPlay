@@ -45,13 +45,14 @@ class NativeStick(private val filter: SteeringFilter, private val device: UltraS
     fun dispatch(view: View, e: MotionEvent, cx: Float, cy: Float, r: Float): Boolean {
         val action = e.actionMasked
         val ms = e.eventTime
-        if (action == MotionEvent.ACTION_DOWN) {
+        if (action == MotionEvent.ACTION_DOWN || (action == MotionEvent.ACTION_POINTER_DOWN && owner == -1)) {
             cancel(ms)
-            if (!cx.isFinite() || !cy.isFinite() || !r.isFinite() || r <= 0 || !e.x.isFinite() || !e.y.isFinite()) return false
+            val i = e.actionIndex
+            if (!cx.isFinite() || !cy.isFinite() || !r.isFinite() || r <= 0 || !e.getX(i).isFinite() || !e.getY(i).isFinite()) return false
             x = cx; y = cy; radius = r
-            owner = e.getPointerId(0)
+            owner = e.getPointerId(i)
             view.requestUnbufferedDispatch(e)
-            emit(ms,Contact.DOWN,e.x,e.y)
+            emit(ms,Contact.DOWN,e.getX(i),e.getY(i))
             return true
         }
         if (owner == -1) return false
@@ -69,4 +70,5 @@ class NativeStick(private val filter: SteeringFilter, private val device: UltraS
         }
         return true
     }
+    val held get() = owner != -1
 }
