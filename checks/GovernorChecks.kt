@@ -17,6 +17,9 @@ object GovernorChecks {
         val eco = Governor(PowerPlan.EFFICIENCY)
         repeat(5) { eco.observe(0,null) }
         check(eco.active == PowerPlan.EFFICIENCY)
+        check(eco.allowed(SensorRate.FAST) == SensorRate.FAST)
+        eco.observe(3,null)
+        check(eco.allowed(SensorRate.FAST) == SensorRate.ECONOMY)
         println("PASS  thermal fallback, hysteresis and user ceiling")
     }
 }
