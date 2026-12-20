@@ -4,6 +4,7 @@ import dev.steadyplay.filter.FitQuality
 import dev.steadyplay.filter.Profile
 import dev.steadyplay.filter.newFilter
 import dev.steadyplay.filter.newLiveFilter
+import dev.steadyplay.filter.previousLiveFilter
 import dev.steadyplay.input.Contact
 import dev.steadyplay.input.Sample
 import dev.steadyplay.input.Stick
@@ -83,16 +84,25 @@ object CorrectionChecks {
 
     private fun holdAndStep(hz: Double) {
         val p = profile(.014)
-        val baseline = newFilter(p)
+        val baseline = previousLiveFilter(p)
         val live = newLiveFilter(p)
+        var previousEnergy = 0.0
+        var liveEnergy = 0.0
         for (ms in 0L..1500L step 10L) {
             val x = .045 * sin(hz * 2 * PI * ms / 1000 + .31)
             val s = Sample(ms, Stick(x.toFloat(), -.65f), if (ms == 0L) Contact.DOWN else Contact.MOVE)
-            check(live.apply(s) == baseline.apply(s)) { "Mistook a $hz Hz hold for slow travel at $ms" }
+            val a = baseline.apply(s)
+            val b = live.apply(s)
+            if (ms < 240L) check(a == b)
+            if (ms >= 500L) {
+                previousEnergy += a.x.toDouble() * a.x
+                liveEnergy += b.x.toDouble() * b.x
+            }
         }
+        check(liveEnergy < previousEnergy) { "$hz Hz hold did not get quieter" }
         val turn = Sample(1510L, Stick(.75f, 0f), Contact.MOVE)
         val value = live.apply(turn)
-        check(value == baseline.apply(turn) && value.x > .5f)
+        check(baseline.apply(turn).x > .5f && value.x > .5f) { "Clear turn lost its fast response" }
     }
 
     private fun quietAndRegrip() {

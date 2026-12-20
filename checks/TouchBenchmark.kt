@@ -215,7 +215,10 @@ object TouchBenchmark {
                 add("SharedV2", evaluate(e.trace, newFilter(shared)))
                 val ablation = profile?.let { Profile(it.quality, it.means, it.scales, List(it.weights.size) { 0.0 }, -80.0) }
                 add("NoClassifier", evaluate(e.trace, ablation?.let { newFilter(it) } ?: ref.create()))
-                if (includeLive) add("Live", evaluate(e.trace, profile?.let { newLiveFilter(it) } ?: ref.create()))
+                if (includeLive) {
+                    add("PreviousLive", evaluate(e.trace, profile?.let { previousLiveFilter(it) } ?: ref.create()))
+                    add("Live", evaluate(e.trace, profile?.let { newLiveFilter(it) } ?: ref.create()))
+                }
             }
         }
         for ((name, byId) in results) {

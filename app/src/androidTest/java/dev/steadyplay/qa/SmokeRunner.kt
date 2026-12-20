@@ -401,8 +401,10 @@ class SmokeRunner : Instrumentation() {
         ui {
             check(board.usingFilter == assisted)
             val t = SystemClock.uptimeMillis() - 7500
-            val up = Finger(0, 0f, -1f)
-            val right = Finger(0, 1f, 0f)
+            // Deliberately clear the rim so view-dependent pixel rounding cannot
+            // make the known-answer input fractionally weaker than full stick.
+            val up = Finger(0, 0f, -1.05f)
+            val right = Finger(0, 1.05f, 0f)
             touch(t, 0, MotionEvent.ACTION_DOWN, up)
             touch(t, 2500, MotionEvent.ACTION_MOVE, right)
             check(!button(if (assisted) "One Euro" else "Assist off").isEnabled)
@@ -413,7 +415,10 @@ class SmokeRunner : Instrumentation() {
         val finishMs = ui {
             val c = board.drive.lane.display
             assertFinish(c)
-            if (!assisted) check(c.elapsedMs == 7020L) { "Full stick must match scripted raw finish" }
+            if (!assisted) check(c.elapsedMs == 7020L) {
+                "Full stick reached the dock at ${c.elapsedMs} ms; expected 7020: " +
+                    board.drive.snapshot(SystemClock.uptimeMillis()).samples.map { Triple(it.ms, it.stick, it.contact) }
+            }
             check(!pad.held && board.drive.lane.stick == Stick.ZERO)
             c.elapsedMs
         }
@@ -524,13 +529,26 @@ class SmokeRunner : Instrumentation() {
         assertReset()
         pass("six timed calibration cues, pause on lift, resume, coverage, retry and cancel")
         stage = "personalized steering"
-        ui {
+        val startMs = ui {
             check(button("Personalized").isEnabled && board.usingFilter)
             val startMs = SystemClock.uptimeMillis() - 300
             touch(startMs, 0, MotionEvent.ACTION_DOWN, Finger(0, 0f, -.6f))
             touch(startMs, 10, MotionEvent.ACTION_MOVE, Finger(0, .025f, -.6f))
             check(board.drive.lane.stick.x in .0001f.. .024f) { "Fitted filter did not smooth the input" }
+            val lanes = board.drive.comparison
+            check(board.showLivePaths && lanes.size == 3 && lanes[0].stick.x > lanes[2].stick.x)
+            startMs
+        }
+        await {
+            val lanes = board.drive.comparison
+            pad.held && lanes[0].display.x != lanes[2].display.x
+        }
+        capture("profile-live")
+        ui {
             touch(startMs, 200, MotionEvent.ACTION_UP, rest)
+            val snapshot = checkNotNull(board.drive.movementLog())
+            val rows = buildString(snapshot::writeCsv).lineSequence().drop(1).filter { it.isNotBlank() }
+            check(rows.map { it.split(',')[6] }.toSet() == setOf("raw", "one_euro", "personalized"))
         }
         click("Replay")
         await { board.ended && board.replay?.ended == true }
@@ -543,6 +561,6 @@ class SmokeRunner : Instrumentation() {
         ui { check(board.insights?.turns == 0) }
         capture("profile-replay")
         click("Drive")
-        pass("trained profile survives cancelled retry and drives a distinct third replay lane")
+        pass("trained profile survives cancelled retry and drives distinct live, CSV and replay lanes")
     }
 }

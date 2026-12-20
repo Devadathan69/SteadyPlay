@@ -3,6 +3,8 @@ package dev.steadyplay.range
 import dev.steadyplay.course.Trace
 import dev.steadyplay.filter.*
 import dev.steadyplay.input.*
+import dev.steadyplay.performance.MovementLog
+import dev.steadyplay.performance.MovementSnapshot
 import dev.steadyplay.sdk.UnityBridge
 import java.util.concurrent.CompletableFuture
 import kotlin.math.abs
@@ -26,6 +28,8 @@ class RangeEngine {
     private var moveY = 0f
     private val owners = arrayOfNulls<Int>(3)
     private var live = RangeLane(0, 0, null)
+    private var comparison = comparisonLanes()
+    private var movement = MovementLog("range_lab", comparison.size)
     private val events = ArrayList<DriveEvent>()
     private var moved = false
     private var frozen = false
@@ -33,6 +37,13 @@ class RangeEngine {
     private var running = false
     private var playback: RangeReplay? = null
     private var playbackClock: Long? = null
+
+    private fun comparisonLanes() = List(if (profile == null) 2 else 3) { RangeLane(it, 100, profile, measure = true) }
+
+    private fun resetComparison() {
+        comparison = comparisonLanes()
+        movement = MovementLog("range_lab", comparison.size)
+    }
 
     /** Strength is a percentage. Missing calibration falls back to Standard, 0% to Raw. */
     fun configure(mode: Int, strength: Int): Int {
@@ -48,6 +59,7 @@ class RangeEngine {
             applied = next
             this.strength = nextStrength
             live.configure(applied, nextStrength, profile)
+            if (movement.hasEvents && !frozen) recordMovement("CONFIG")
         }
         return applied
     }
@@ -93,7 +105,15 @@ class RangeEngine {
     private fun record(e: DriveEvent) {
         events.add(e)
         live.event(e)
+        if (e.kind == MOVE || e.kind == LOOK) comparison.forEach { it.event(e) }
+        if (e.kind == MOVE) recordMovement(moveEvents[e.phase], e.phase == DRAG)
     }
+
+    private fun recordMovement(event: String, timing: Boolean = false) =
+        movement.record(elapsed, event, applied, strength) { comparison[it].movement(timing) }
+
+    fun movementSnapshot(): MovementSnapshot? =
+        movement.snapshotAt(elapsed) { comparison[it].movement() }
 
     private fun advance(ms: Long) {
         val now = maxOf(lastClock, ms)
@@ -102,6 +122,7 @@ class RangeEngine {
         if (!running || frozen || playback != null) return
         elapsed += minOf(dt, LIMIT_MS - elapsed)
         live.advance(elapsed)
+        comparison.forEach { it.advance(elapsed) }
         if (elapsed >= LIMIT_MS) freeze()
     }
 
@@ -142,6 +163,7 @@ class RangeEngine {
         status = 0
         note = ""
         live = RangeLane(applied, strength, profile)
+        resetComparison()
         events.clear()
         elapsed = 0L
         frozen = false
@@ -182,6 +204,7 @@ class RangeEngine {
             val record = runCatching { LocalProfile(result.profile) }.getOrNull()
             if (record != null) {
                 profile = record
+                resetComparison()
                 configure(requested, requestedStrength)
                 live.configure(applied, strength, profile)
                 status = 3
@@ -217,7 +240,7 @@ class RangeEngine {
             replay.advance(lastClock - checkNotNull(playbackClock))
         }
         val lane = if (replay == null) live else replay.lanes[replay.selected]
-        val out = FloatArray(28)
+        val out = FloatArray(30)
         out[0] = lane.x
         out[1] = lane.z
         out[2] = lane.yaw
@@ -249,12 +272,15 @@ class RangeEngine {
         if (replay != null) {
             out[14] = replay.position / replay.duration.toFloat()
             if (replay.complete) out[20] = 1f
-            for ((i, r) in replay.lanes.withIndex()) {
-                out[21 + 2 * i] = r.x
-                out[22 + 2 * i] = r.z
-            }
+        }
+        val references = replay?.lanes ?: comparison
+        for ((i, r) in references.withIndex()) {
+            out[21 + 2 * i] = r.x
+            out[22 + 2 * i] = r.z
         }
         if (frozen) out[27] = 1f
+        out[28] = references.size.toFloat()
+        if (movement.hasEvents) out[29] = 1f
         return out
     }
 
@@ -283,4 +309,8 @@ class RangeEngine {
         }
         true
     }.getOrDefault(false)
+
+    private companion object {
+        val moveEvents = listOf("DOWN", "MOVE", "UP", "CANCEL")
+    }
 }

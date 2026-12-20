@@ -42,6 +42,8 @@ def summarize(path):
         comparisons = [(mode, 'OneEuro') for mode in list(modes)[2:]]
         if 'Live' in modes and 'V2' in modes:
             comparisons.append(('Live', 'V2'))
+        if 'Live' in modes and 'PreviousLive' in modes:
+            comparisons.append(('Live', 'PreviousLive'))
         for mode, against in comparisons:
             ref, actual = values(against, 'rms'), values(mode, 'rms')
             relative = 100 * (1 - np.median(actual) / np.median(ref))

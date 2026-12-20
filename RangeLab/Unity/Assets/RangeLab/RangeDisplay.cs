@@ -133,6 +133,7 @@ namespace RangeLab
             }
             else
             {
+                Key(Button.Map,new Rect(390,26,140,77),"Map",true,showMap);
                 if (!connected) Key(Button.Controls,new Rect(W-707,26,239,77),"In-game controls");
                 Key(Button.Calibrate,new Rect(W-457,26,164,77),"Calibrate");
                 Key(Button.Reset,new Rect(W-282,26,119,77),"Reset");
@@ -140,6 +141,13 @@ namespace RangeLab
                 if (state[27]>0) Notice("Drive complete   /   Replay or reset");
                 else if (state[15]>=3) Notice(prompt);
                 else if (state[8]==0) Notice("Move left   /   Look right   /   Pass the door, then turn right");
+                if (showMap && HasMovement)
+                {
+                    Route(W-321,145,true);
+                    Key(Button.Export,new Rect(W-535,145,190,74),"Save CSV");
+                }
+                else if (state[27]>0 && HasMovement)
+                    Key(Button.Export,new Rect(cx-95,197,190,74),"Save CSV");
                 Vector2 mid = new Vector2(cx,H/2);
                 Color reticle = Clock < hitUntil ? Tones[2] : White;
                 Disc(mid,4,reticle);
@@ -165,6 +173,26 @@ namespace RangeLab
             Disc(knob,31,White,true);
             Disc(knob,7,White);
         }
+        void Route(float x,float y,bool live)
+        {
+            Box(new Rect(x,y,298,live ? 276 : 338),Ink);
+            // Metre-space route and synchronized markers; the camera follows the played mode.
+            float ox=x+63, oy=y+224;
+            Box(new Rect(ox-36,oy-180,72,204),Slate,1);
+            Box(new Rect(ox,oy-180,180,72),Slate,1);
+            Box(new Rect(ox-36,oy-73,26,3),Muted,0);
+            Box(new Rect(ox+10,oy-73,26,3),Muted,0);
+            for (int i=0;i<LaneCount;i++)
+                Disc(new Vector2(ox+12*state[21+2*i],oy-12*state[22+2*i]),11-3*i,Tones[i]);
+            if (!live) return;
+            Label(new Rect(x+13,y+2,272,38),"LIVE  /  FULL STRENGTH",19,Muted);
+            for (int i=0;i<3;i++)
+            {
+                Disc(new Vector2(x+139,y+147+31*i),5,i<LaneCount ? Tones[i] : Muted);
+                string name = i==0 ? "Raw" : i==1 ? "One Euro" : Calibrated ? "Model" : "Calibrate for model";
+                Label(new Rect(x+153,y+130+31*i,142,34),name,18,i<LaneCount ? White : Muted,true);
+            }
+        }
         void Comparison(float cx)
         {
             int selected = (int)state[13];
@@ -174,18 +202,11 @@ namespace RangeLab
                 Key((Button)((int)Button.Camera0+i),new Rect(227+i*211,23,199,71),Names[i],
                     i!=2 || Calibrated,i==selected);
             Key(Button.Back,new Rect(W-212,23,190,71),"Exit replay");
+            Key(Button.Export,new Rect(W-212,H-76,190,53),"Save CSV",HasMovement);
             Bar(new Rect(23,111,W-46,9),state[14]);
             if (state[20]==0)
             {
-                Box(new Rect(25,152,298,338),Ink);
-                // A fitted plan of the same metre-space route and three synchronized markers.
-                float ox=88, oy=376;
-                Box(new Rect(ox-36,oy-180,72,204),Slate,1);
-                Box(new Rect(ox,oy-180,180,72),Slate,1);
-                Box(new Rect(ox-36,oy-73,26,3),Muted,0);
-                Box(new Rect(ox+10,oy-73,26,3),Muted,0);
-                for (int i=0;i<(Calibrated ? 3 : 2);i++)
-                    Disc(new Vector2(ox+12*state[21+2*i],oy-12*state[22+2*i]),11-3*i,Tones[i]);
+                Route(25,152,false);
                 Label(new Rect(36,417,275,42),Names[selected]+"   /   "+state[8].ToString("0.0")+" s",21,Tones[selected]);
                 Notice(Calibrated ? "Three modes   /   One recorded drive" : "Two modes   /   Calibrate for Personalized");
                 return;

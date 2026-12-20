@@ -7,12 +7,14 @@ import android.os.Build
 import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
+import dev.steadyplay.performance.MovementSnapshot
 import dev.steadyplay.range.CompanionLink
 import dev.steadyplay.range.RangeEngine
 import kotlin.math.*
 
 /** Owns its Activity's touchscreen only. The companion never receives these events. */
-internal class RangeHud(context: Context, private val bay: BayView, private val link: CompanionLink) :
+internal class RangeHud(context: Context, private val bay: BayView, private val link: CompanionLink,
+                        private val saveMovement: (MovementSnapshot?) -> Unit) :
     View(context), Choreographer.FrameCallback {
     private val engine = RangeEngine()
     private var s = engine.tick(0L)
@@ -20,6 +22,9 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private val replaying get() = s[13] >= 0f
     private val calibrated get() = s[16] > 0f
     private val frozen get() = s[27] > 0f
+    private val laneCount get() = s[28].toInt()
+    private val hasMovement get() = s[29] > 0f
+    private var showPaths = true
     private var active = false
     private var linked = false
     private var panel = false
@@ -30,6 +35,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private var requested = 0
     private var level = 75
     private val names = listOf("Raw", "Standard", "Personalized")
+    private val pathNames = listOf("Raw", "One Euro", "Model")
     private var clock = 0L
     private var nextShot = 0L
     private var hitUntil = 0L
@@ -38,7 +44,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     private var nextScore = 0L
 
     private enum class Key { PANEL, CLOSE, RAW, STANDARD, PERSONAL, SLIDER, CAL, START, CANCEL,
-        RESET, REPLAY, STOP, POV_RAW, POV_STANDARD, POV_PERSONAL }
+        RESET, REPLAY, STOP, POV_RAW, POV_STANDARD, POV_PERSONAL, PATHS, EXPORT }
     private val buttons = LinkedHashMap<Key, RectF>()
     private var pressed: Key? = null
     private var menuPointer = -1
@@ -143,7 +149,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
             nextShot = clock + 165
         }
         if (replaying) {
-            if (score.isEmpty()) for (i in 0..(if (calibrated) 2 else 1)) {
+            if (score.isEmpty()) for (i in 0 until laneCount) {
                 paths[i].lineTo(s[21 + i * 2], -s[22 + i * 2])
             }
             if (s[20] > 0f && (score.isEmpty() || ("Estimating" in score && clock >= nextScore))) {
@@ -156,6 +162,14 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
     }
 
     private fun action(key: Key) {
+        if (key == Key.PATHS) {
+            showPaths = !showPaths
+            return
+        }
+        if (key == Key.EXPORT) {
+            saveMovement(engine.movementSnapshot())
+            return
+        }
         forgetTouches()
         when (key) {
             Key.PANEL -> if (!linked) {
@@ -188,6 +202,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
                 }
             }
             Key.STOP -> engine.stopReplay()
+            Key.PATHS, Key.EXPORT -> Unit
         }
     }
 
@@ -354,6 +369,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         if (calibrating) {
             button(Key.RESET, "Cancel calibration", w - 157, 14f, 143f)
         } else {
+            button(Key.PATHS, "Map", 193f, 14f, 46f, tint = if (showPaths) cyan else 0)
             if (!linked) button(Key.PANEL, "In-game controls", w - 375, 14f, 127f)
             button(Key.CAL, if (calibrated) "Recalibrate" else "Calibrate", w - 243, 14f, 84f)
             button(Key.RESET, "Reset", w - 154, 14f, 59f)
@@ -399,10 +415,15 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         }
         val cx = w / 2
         val cy = h / 2
+        if (showPaths && hasMovement) {
+            route(w - 158, 65f, live = true)
+            button(Key.EXPORT, "Save CSV", w - 270, 65f, 105f)
+        }
         if (frozen) {
             box(cx - 160, cy - 47, 320f, 94f)
-            label("Drive saved for replay", cx, cy - 13, 20f, lime, true, bold)
+            label("Drive complete", cx, cy - 13, 20f, lime, true, bold)
             label("Replay to compare or Reset for another run", cx, cy + 16, 13f, white, true)
+            if (!showPaths && hasMovement) button(Key.EXPORT, "Save CSV", cx - 65, cy + 53, 130f)
             return
         }
         val marker = if (clock < hitUntil) lime else white
@@ -428,7 +449,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         label("Door hits  " + s[9].toInt(), cx - 4, h - 27, 12f, white, true)
         label("Targets  $hits", cx + 79, h - 27, 12f, lime, true)
         track(cx - 112, h - 12, 224f, s[8] / 30, cyan)
-        if (s[8] < 2f) {
+        if (s[8] < 2f && !(showPaths && hasMovement)) {
             val message = when (s[15].toInt()) {
                 3, 4 -> engine.cue()
                 else -> "Move left   /   Look right   /   Pass the door, then turn right"
@@ -477,7 +498,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         button(Key.START, "Start calibration", cx - 52, cy + 39, 227f, tint = lime)
     }
 
-    private fun Canvas.route(x: Float, y: Float) {
+    private fun Canvas.route(x: Float, y: Float, live: Boolean = false) {
         box(x, y, 144f, 144f)
         save()
         translate(x + 30, y + 115)
@@ -486,16 +507,18 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
         drawRect(-3f, -15f, 15f, -9f, brush(plate))
         drawLine(-3f, -6f, -.86f, -6f, brush(muted, .38f))
         drawLine(.86f, -6f, 3f, -6f, brush(muted, .38f))
-        for (i in 0..(if (calibrated) 2 else 1)) {
-            drawPath(paths[i], brush(tones[i], .62f - i * .19f))
+        for (i in 0 until laneCount) {
+            if (!live) drawPath(paths[i], brush(tones[i], .62f - i * .19f))
             drawCircle(s[21 + i * 2], -s[22 + i * 2], .74f - i * .18f, brush(tones[i]))
         }
         restore()
-        for (i in 0..(if (calibrated) 2 else 1)) {
+        for (i in 0 until laneCount) {
             val lineY = y + 80 + 19 * i
             drawCircle(x + 62, lineY, 3f, brush(tones[i]))
-            label(names[i], x + 71, lineY, 11f, white)
+            label(pathNames[i], x + 71, lineY, 11f, white)
         }
+        if (live) label("LIVE  /  FULL STRENGTH", x + 72, y + 134, 9f, muted, true)
+        if (live && laneCount == 2) label("Calibrate for model", x + 56, y + 118, 9f, gold)
     }
 
     private fun Canvas.replay() {
@@ -510,6 +533,7 @@ internal class RangeHud(context: Context, private val bay: BayView, private val 
                 enabled = i < 2 || calibrated, tint = if (i == mode) tones[i] else 0)
         }
         button(Key.STOP, "Exit replay", w - 124, 12f, 110f)
+        button(Key.EXPORT, "Save CSV", w - 118, h - 43, 104f, hasMovement, height = 34f)
         track(14f, 59f, w - 28f, s[14], tones[mode])
         if (s[20] == 0f) {
             route(14f, h - 158f)

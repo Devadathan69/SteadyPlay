@@ -14,6 +14,8 @@
             </intent-filter>
         </activity>
         <activity android:name="dev.steadyplay.MainActivity" android:exported="false" android:label="SteadyPlay Rover"/>
+        <activity android:name="dev.steadyplay.performance.MovementExport" android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <service android:name="dev.steadyplay.companion.RangeService"
             android:permission="dev.steadyplay.companion.permission.CONTROL_RANGE"
             android:exported="true" />
