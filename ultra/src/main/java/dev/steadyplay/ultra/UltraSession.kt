@@ -38,11 +38,11 @@ class UltraSession(private val host: Activity, private val plan: PowerPlan, priv
         headroom = if (Build.VERSION.SDK_INT >= 30) power?.getThermalHeadroom(0)?.takeIf { it.isFinite() } else null
         val before = active
         governor.observe(status,headroom)
-        if (!initial && active == before) return
+        val next = governor.allowed(rate)
+        if (!initial && active == before && requested == next) return
         val rates = metrics.rates()
         val hz = if (active == PowerPlan.ULTRA) rates.maxOrNull() else rates.minByOrNull { abs(it-active.refresh) }
         if (hz != null) metrics.requestRefresh(false,hz)
-        val next = if (active == plan) rate else minOf(rate,active.rate)
         if (initial || requested != next) {
             sensors.stop()
             requested = next
