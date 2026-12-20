@@ -39,4 +39,5 @@ tasks.register('benchmarkTouch', JavaExec) {
     maxHeapSize = '256m'
     args project.findProperty('dataDir') ?: "${System.getProperty('user.home')}/Downloads/dump/steadyplay-data",
         project.findProperty('split') ?: 'dev'
+    if (project.findProperty('includeLive') == 'true') args '--include-live'
 }

@@ -34,6 +34,19 @@ sh gradlew :core:benchmarkTouch -PdataDir="$D" -Psplit=test
 python3 tools/recordings/summarize.py "$D/scores-test.csv"
 ```
 
+### Compare the current rover filter
+
+Add `-PincludeLive=true` to score `newLiveFilter(profile)` on the same traces at full strength, with the same fit and fallback as frozen V2. This writes `scores-live-dev.csv` or `scores-live-test.csv` without overwriting the frozen scores. The summarizer adds a paired Live vs V2 comparison. Use a scratch data directory to avoid overwriting previous results.
+
+```sh
+sh gradlew :core:benchmarkTouch -PdataDir="$D" -Psplit=test -PincludeLive=true
+python3 tools/recordings/summarize.py "$D/scores-live-test.csv"
+```
+
+In the 20 December 2026 rerun of the v0.3.0 rover filter (`ac9cb31`), all 29 test replays fitted. Live's median hold RMS was **0.014486** vs **0.018048** for tuned One Euro, a 19.7% reduction (paired 95% interval −4.5% to +27.2%; lower on 22/29). On the 14 Parkinson's-source replays the reduction was 11.7% (−25.4% to +28.7%; lower on 10/14).
+
+Live's overall median wobble was 1.8% higher than frozen V2's. Both had the same median slow-correction error (0.034691) to six decimals: Live was lower on 11 replays, tied on 15 and higher on three. Both matched Raw's scripted turn timing. Every mode passed 145/145 gates. This is a retrospective check against the existing split, not fresh confirmation of the current filter or a test with players.
+
 ## Results · 18 December 2026
 
 Frozen benchmark revision `8dd69b6`. Data: Zhu et al. smartphone drawing **residuals transferred to simulated joystick commands**. See `Touch-Replay-Method.md` for source, physical scale, filtering and repeated segments. A source group is a property of the original drawing study; these are not confirmed tremor events. Neither personal calibration nor a game session was measured on a human here.

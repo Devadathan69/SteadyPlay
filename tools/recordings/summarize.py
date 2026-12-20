@@ -39,12 +39,16 @@ def summarize(path):
         # Both modes always use the same resampled participant indices. Estimates are
         # conditional on the scripted templates and do not capture task transfer error.
         idx = np.random.default_rng(20261218).integers(len(subset), size=(10000, len(subset)))
-        for mode in list(modes)[2:]:
-            ref, actual = values('OneEuro', 'rms'), values(mode, 'rms')
+        comparisons = [(mode, 'OneEuro') for mode in list(modes)[2:]]
+        if 'Live' in modes and 'V2' in modes:
+            comparisons.append(('Live', 'V2'))
+        for mode, against in comparisons:
+            ref, actual = values(against, 'rms'), values(mode, 'rms')
             relative = 100 * (1 - np.median(actual) / np.median(ref))
             low, high = np.percentile(100 * (1 - np.median(actual[idx], axis=1) /
-                                             np.median(ref[idx], axis=1)), [2.5, 97.5])
-            print(f'{mode} vs One Euro: {relative:+.1f}% reduction in median RMS; paired bootstrap '
+                                              np.median(ref[idx], axis=1)), [2.5, 97.5])
+            baseline = 'One Euro' if against == 'OneEuro' else against
+            print(f'{mode} vs {baseline}: {relative:+.1f}% reduction in median RMS; paired bootstrap '
                   f'95% interval [{low:+.1f}, {high:+.1f}]%; lower on {sum(actual < ref)}/{len(subset)}.')
 
 

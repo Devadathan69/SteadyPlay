@@ -166,9 +166,13 @@ object TouchBenchmark {
 
     @JvmStatic fun main(args: Array<String>) {
         Locale.setDefault(Locale.ROOT)
+        require(args.size in 2..3 && (args.size == 2 || args[2] == "--include-live")) {
+            "Usage: TouchBenchmark <data-dir> <dev|test> [--include-live]"
+        }
         val root = File(args[0])
         val dir = root.resolve("replays")
         val split = args[1]
+        val includeLive = args.size == 3
         val ids = when (split) {
             "dev" -> 1..58 step 2
             "test" -> 2..58 step 2
@@ -189,7 +193,7 @@ object TouchBenchmark {
             .sortedBy { it.quality.jitter }.let { it[it.size / 2] }
         println("$split: ${episodes.size} participant pairs; reference=$ref; clean control=$clean")
         val results = linkedMapOf<String, MutableMap<Int, Score>>()
-        val output = root.resolve("scores-$split.csv")
+        val output = root.resolve(if (includeLive) "scores-live-$split.csv" else "scores-$split.csv")
         output.printWriter().use { out ->
             out.println("id,mode,fit,rms,bias,slowRmse,delayMs,passed,missed,pending,dockMs")
             for (e in episodes) {
@@ -211,6 +215,7 @@ object TouchBenchmark {
                 add("SharedV2", evaluate(e.trace, newFilter(shared)))
                 val ablation = profile?.let { Profile(it.quality, it.means, it.scales, List(it.weights.size) { 0.0 }, -80.0) }
                 add("NoClassifier", evaluate(e.trace, ablation?.let { newFilter(it) } ?: ref.create()))
+                if (includeLive) add("Live", evaluate(e.trace, profile?.let { newLiveFilter(it) } ?: ref.create()))
             }
         }
         for ((name, byId) in results) {
