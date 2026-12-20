@@ -5,6 +5,13 @@ import dev.steadyplay.input.*
 import kotlin.math.hypot
 
 fun main() {
+    AutoTuneChecks.main(emptyArray())
+    GovernorChecks.main(emptyArray())
+    GripChecks.main(emptyArray())
+    PrecisionTrialChecks.main(emptyArray())
+    TouchCueChecks.main(emptyArray())
+    StabilityChecks.main(emptyArray())
+    IntentChecks.main(emptyArray())
     CourseChecks.runAll()
     StressChecks.runAll()
     PrecisionChecks.runAll()

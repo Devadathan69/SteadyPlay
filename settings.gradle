@@ -14,3 +14,5 @@ dependencyResolutionManagement {
 }
 rootProject.name = 'SteadyPlay'
 include ':app', ':core'
+include ':ultra'
+include ':lab'
