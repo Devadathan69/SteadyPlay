@@ -1,0 +1,1 @@
+-keep class dev.steadyplay.ultra.UnityInput { public static *; }
