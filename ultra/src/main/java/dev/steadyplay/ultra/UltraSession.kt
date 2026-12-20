@@ -57,7 +57,9 @@ class UltraSession(private val host: Activity, private val plan: PowerPlan, priv
         }
     }
 
-    fun motion(ms: Long) = sensors.atTouch(ms)
+    private var maskedUntil = -1L
+    internal fun maskMotionUntil(ms: Long) { maskedUntil = maxOf(maskedUntil, ms) }
+    fun motion(ms: Long) = if (ms <= maskedUntil) null else sensors.atTouch(ms)
     fun drawn(cpuNs: Long) {
         metrics.onDraw()
         if (Build.VERSION.SDK_INT >= 31 && cpuNs > 0) hints?.reportActualWorkDuration(cpuNs)
