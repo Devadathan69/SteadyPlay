@@ -56,6 +56,8 @@ class UnityInput(host: Activity, filter: SteeringFilter, plan: PowerPlan = Power
         input.dispatch(decor,event,cx,cy,radius)
     }
 
+    fun motionAt(eventUptimeMs: Long) = device.motion(eventUptimeMs)
+
     fun pause() {
         if (!current.compareAndSet(this,null)) return
         clock.removeFrameCallback(frames)

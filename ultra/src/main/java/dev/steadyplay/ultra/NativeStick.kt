@@ -15,6 +15,34 @@ class NativeStick(private val filter: SteeringFilter, private val device: UltraS
     private var lastMs = 0L
     private var raw = Stick.ZERO
     private var latest = Stick.ZERO
+    private val pressures = Range()
+    private val sizes = Range()
+    private var contacts = 0
+    private var extraFingers = 0
+
+    // Android devices may return constants or zero. Do not treat pressure as calibrated force.
+    private class Range {
+        var low = Float.POSITIVE_INFINITY
+        var high = 0f
+        fun add(v: Float) {
+            if (!v.isFinite() || v <= 0) return
+            low = minOf(low,v)
+            high = maxOf(high,v)
+        }
+        override fun toString() = when {
+            high == 0f -> "unavailable"
+            high == low -> "constant"
+            else -> String.format(java.util.Locale.US,"%.3f–%.3f",low,high)
+        }
+    }
+
+    fun contactReport() = "Steering contacts $contacts · Secondary presses $extraFingers\n" +
+        "Pressure $pressures · Relative contact size $sizes"
+
+    private fun shape(event: MotionEvent, index: Int) {
+        pressures.add(event.getPressure(index))
+        sizes.add(event.getSize(index))
+    }
     @Volatile private var rendered = Stick.ZERO
     fun snapshot() = rendered
     fun project(uptime: Long): Stick {
@@ -51,6 +79,8 @@ class NativeStick(private val filter: SteeringFilter, private val device: UltraS
             if (!cx.isFinite() || !cy.isFinite() || !r.isFinite() || r <= 0 || !e.getX(i).isFinite() || !e.getY(i).isFinite()) return false
             x = cx; y = cy; radius = r
             owner = e.getPointerId(i)
+            contacts++
+            shape(e,i)
             view.requestUnbufferedDispatch(e)
             emit(ms,Contact.DOWN,e.getX(i),e.getY(i))
             return true
@@ -59,14 +89,22 @@ class NativeStick(private val filter: SteeringFilter, private val device: UltraS
         val index = e.findPointerIndex(owner)
         if (index < 0 || action == MotionEvent.ACTION_CANCEL) { cancel(ms); return true }
         for (i in 0 until e.historySize) {
+            pressures.add(e.getHistoricalPressure(index,i))
+            sizes.add(e.getHistoricalSize(index,i))
             emit(e.getHistoricalEventTime(i), Contact.MOVE,e.getHistoricalX(index,i),e.getHistoricalY(index,i))
             if (owner == -1) return true
         }
         when (action) {
-            MotionEvent.ACTION_MOVE -> emit(ms,Contact.MOVE,e.getX(index),e.getY(index))
+            MotionEvent.ACTION_MOVE -> {
+                shape(e,index)
+                emit(ms,Contact.MOVE,e.getX(index),e.getY(index))
+            }
             MotionEvent.ACTION_UP -> emit(ms,Contact.UP)
             MotionEvent.ACTION_POINTER_UP -> if (e.actionIndex == index) emit(ms,Contact.UP)
-            MotionEvent.ACTION_POINTER_DOWN -> secondary(ms,e.getX(e.actionIndex),e.getY(e.actionIndex),raw)
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                extraFingers++
+                secondary(ms,e.getX(e.actionIndex),e.getY(e.actionIndex),raw)
+            }
         }
         return true
     }
