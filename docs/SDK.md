@@ -38,6 +38,21 @@ fun example(): Stick {
 - For personalization, follow [the calibration contract](Touch-Filter-Handoff.md). Run `fit` on a completed snapshot off the UI thread. On success use `SteadyController(1f, result.profile)` for the next run. A retry can keep a previous compatible profile.
 - For optional motion, pass a successful `fitMotion` result from the same capture as the third constructor argument. Supply causal matching `Motion` data to `accept`, or null when unavailable. Touch-only fallback remains active. The host handles sensor registration, clock mapping, coordinate conversion and teardown. The Unity sample below is touch-only.
 
+## Optional tilt-steering profile
+
+Tilt steering is independent from the touch joystick and from motion fusion. The main SteadyPlay app offers **Controls & device → Calibrate tilt IMU…**: hold a normal driving posture, then a comfortable left and right tilt. It uses screen-relative roll from Android's game rotation vector and fits a local linear roll-to-steering map. The profile stays in the current app session and does not change the rover's touch controls.
+
+A cooperating racing-game host can use the same core types after collecting its own three-pose capture:
+
+```kotlin
+val result = fitTilt(samples)
+if (result is TiltFitResult.Success) {
+    val steering: Float = result.profile.steering(currentScreenRelativeRollRadians)
+}
+```
+
+Keep **Raw Tilt** available, keep the mapping local to the game, and discard/retry the profile when the orientation source is unavailable or the fit returns `Retry`. The core library does not register sensors or intercept device-wide tilt input; the host owns its sensor lifecycle and applies the resulting bounded `-1..1` steering value.
+
 ## Unity Android sample
 
 The included [SteadyPlayStick.cs](../integrations/unity/SteadyPlayStick.cs) component targets an existing Unity uGUI joystick. It exposes Unity coordinates, with right and up positive. It defaults to One Euro on Android and raw input in the Editor or on other platforms.
